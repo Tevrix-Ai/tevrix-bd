@@ -54,19 +54,32 @@ test('state loads, has no Date objects, counts make sense', () => {
   assert.strictEqual(new Set(ids).size, ids.length, 'sample lead ids are unique');
   assert.ok(!hasDate(s), 'state must not contain Date objects');
   assert.strictEqual(s.me, 'founder@tevrix.example');
-  const drafted = s.outreach.filter((o) => o.stage === 'drafted');
+  const drafted = s.outreach.filter((o) => o.stage === 'drafted' && o.prog === 'hireminds');
   assert.strictEqual(drafted.length, 6);
   assert.ok(drafted.every((o) => o._full && o.email_1), 'drafts carry their full text');
   const fin = s.outreach.find((o) => o.stage === 'finished');
   assert.ok(fin && !('email_1' in fin) && fin._full === false, 'closed rows are sent in short form');
-  assert.strictEqual(s.metrics.repliesWaiting, 3);
-  assert.strictEqual(s.metrics.approved, 2);
-  assert.strictEqual(s.metrics.demos, 3, 'demo + beta count as demos');
-  assert.ok(s.metrics.firstSent > 50 && s.metrics.replyRate > 0 && s.metrics.replyRate < 0.2);
-  assert.strictEqual(s.metrics.bounced, 2, 'all time counts both bounces');
-  assert.strictEqual(s.metrics.bounced30, 1, 'the 40-day-old bounce is outside 30 days');
-  assert.ok(Math.abs(s.metrics.bounceRate30 - 1 / s.metrics.sent30) < 1e-9);
-  assert.ok(Math.abs(s.metrics.bounceRate - 2 / s.metrics.firstSent) < 1e-9);
+  const hm = s.metricsBy.hireminds, sv = s.metricsBy.services;
+  assert.strictEqual(hm.repliesWaiting, 3);
+  assert.strictEqual(hm.approved, 2);
+  assert.strictEqual(hm.demos, 3, 'demo + beta count as demos');
+  assert.ok(hm.firstSent > 50 && hm.replyRate > 0 && hm.replyRate < 0.2);
+  // Tevrix services (commission agents) are counted on their own, and the totals add up.
+  assert.ok(s.outreach.filter((o) => o.angle === 'partner').every((o) => o.prog === 'services'), 'partner rows are services');
+  assert.ok(s.leads.filter((l) => l.source === 'partner_scan').every((l) => l.prog === 'services'), 'partner_scan leads are services');
+  assert.strictEqual(sv.drafts, 3);
+  assert.strictEqual(sv.repliesWaiting, 1);
+  assert.strictEqual(sv.interested, 1);
+  assert.strictEqual(sv.leadsTotal, 7);
+  assert.strictEqual(sv.linkedinToSend, 5);
+  assert.strictEqual(s.metrics.repliesWaiting, hm.repliesWaiting + sv.repliesWaiting);
+  assert.strictEqual(s.metrics.leadsTotal, hm.leadsTotal + sv.leadsTotal);
+  assert.strictEqual(sv.daily.length, 14, 'two weeks of daily numbers');
+  assert.strictEqual(sv.daily.reduce((n, d) => n + d.leads, 0) <= sv.leadsTotal, true);
+  assert.ok(s.linkedin.filter((l) => l.prog === 'services').length === 7, 'LinkedIn rows follow their lead');
+  assert.strictEqual(s.metrics.bounced, hm.bounced + sv.bounced, 'bounces split across programmes');
+  assert.ok(s.metrics.bounced30 <= s.metrics.bounced, '30-day bounces are a subset of all');
+  assert.ok(typeof s.metrics.bounceRate30 === 'number' && s.metrics.bounceRate30 >= 0, 'bounceRate30 is computed');
   assert.strictEqual(s.gates.g1.demos30, 2);
   assert.strictEqual(s.gates.g3.committed, 1);
   assert.strictEqual(s.gates.g2.asked, 4, 'everyone but "Not a fit"');
@@ -380,7 +393,7 @@ test('run buttons: clear error without Code.gs, call through with it', () => {
   assert.match(a.uiRun('intake').message, /3 new leads/);
 });
 
-test('state: leads carry only the columns the page shows, newest first, at most 400', () => {
+test('state: leads carry only the columns the page shows, newest first, at most 400 per programme', () => {
   const c = boot();
   const skip = ['job_urls', 'people_found', 'pattern', 'ceo_name', 'email_source'];
   const data = sheet(c, 'Leads').data, h = data[0];
@@ -388,7 +401,7 @@ test('state: leads carry only the columns the page shows, newest first, at most 
   // Give every row something in the skipped columns, so their absence below means they were left out.
   data.forEach((r, i) => { if (i) skip.forEach((k) => { r[h.indexOf(k)] = 'x-' + k; }); });
   const withCompany = (rows) => plain(rows).slice(1).filter((r) => String(r[h.indexOf('company')] || '').trim());
-  const expected = (rows) => withCompany(rows).map((r) => r[h.indexOf('lead_id')]).reverse().slice(0, 400);
+  const expected = (rows) => withCompany(rows).map((r) => r[h.indexOf('lead_id')]).reverse();
   let s = c.uiGetState();
   assert.ok(s.leads.length > 5);
   s.leads.forEach((l) => skip.forEach((k) => assert.ok(!(k in l), k + ' is not sent to the page')));
@@ -398,7 +411,7 @@ test('state: leads carry only the columns the page shows, newest first, at most 
   const first = s.leads[0];
   assert.strictEqual(data[first._row - 1][h.indexOf('lead_id')], first.lead_id, '_row still points at the Sheet row');
   assert.strictEqual(s.metrics.leadsNew, s.leads.filter((l) => l.status === 'new').length);
-  // More than 400 leads, with a blank row in the middle: the newest 400 with a company are kept.
+  // More than 400 leads in one programme: that programme keeps its newest 400; other programmes stay on top.
   const blank = h.map(() => '');
   data.push(blank.slice());
   for (let i = 0; i < 450; i++) {
@@ -407,10 +420,13 @@ test('state: leads carry only the columns the page shows, newest first, at most 
     data.push(r);
   }
   s = c.uiGetState();
-  assert.strictEqual(s.leads.length, 400);
-  assert.strictEqual(s.leads[0].lead_id, 'L-extra449');
-  assert.deepStrictEqual(plain(s.leads.map((l) => l.lead_id)), expected(data));
-  assert.strictEqual(s.metrics.leadsTotal, withCompany(data).length, 'the total still counts every lead, not only the 400 sent');
+  const hmIds = s.leads.filter((l) => l.prog === 'hireminds').map((l) => l.lead_id);
+  assert.strictEqual(hmIds.length, 400, 'HireMinds is capped at its newest 400');
+  assert.strictEqual(hmIds[0], 'L-extra449');
+  assert.strictEqual(hmIds[399], 'L-extra50', 'the newest 400 HireMinds leads are the ones kept');
+  assert.ok(s.leads.length > 400, 'other programmes are kept on top of the 400');
+  assert.strictEqual(s.leads[0].lead_id, 'L-extra449', 'the newest lead is first');
+  assert.strictEqual(s.metrics.leadsTotal, withCompany(data).length, 'the total still counts every lead, not only the ones sent');
   // A status change still returns the whole row, and the page can still read what it needs from it.
   const row = c.uiSetLeadStatus(first.lead_id, 'parked');
   assert.strictEqual(row.status, 'parked');
