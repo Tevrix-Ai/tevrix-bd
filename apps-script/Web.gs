@@ -411,7 +411,7 @@ function uiGetState() {
   var m = {
     byStage: {}, drafts: 0, approved: 0, inSequence: 0, repliesWaiting: 0,
     sentToday: 0, firstToday: 0, firstSent: 0, replies: 0, interested: 0, bounced: 0,
-    demos: 0, beta: 0, won: 0, sent30: 0, replies30: 0
+    demos: 0, beta: 0, won: 0, sent30: 0, replies30: 0, bounced30: 0
   };
   var angles = {}, countries = {};
   outreach.forEach(function (o) {
@@ -429,7 +429,7 @@ function uiGetState() {
     if (s1) { m.firstSent++; if (uiDay_(s1) === today) m.firstToday++; if (s1 >= d30) m.sent30++; }
     if (rp) { m.replies++; if (rp >= d30) m.replies30++; }
     if (o.reply_label === 'interested') m.interested++;
-    if (o.bounced_at) m.bounced++;
+    if (o.bounced_at) { m.bounced++; if (s1 && s1 >= d30) m.bounced30++; }
     var pastDemo = st === 'demo' || st === 'beta' || st === 'won';
     if (pastDemo) m.demos++;
     if (st === 'beta' || st === 'won') m.beta++;
@@ -448,6 +448,8 @@ function uiGetState() {
   m.replyRate = m.firstSent ? m.replies / m.firstSent : 0;
   m.replyRate30 = m.sent30 ? m.replies30 / m.sent30 : 0;
   m.bounceRate = m.firstSent ? m.bounced / m.firstSent : 0;
+  // Same cohort as replyRate30: first emails sent in the last 30 days, and how many of those bounced.
+  m.bounceRate30 = m.sent30 ? m.bounced30 / m.sent30 : 0;
   m.leadsNew = leads.filter(function (l) { return l.status === 'new'; }).length;
   m.leadsTotal = leadsT.rows.filter(function (r) { return uiStr_(r[leadsT.col.company]); }).length;
   m.linkedinToSend = linkedin.filter(function (l) { return l.sent !== true && String(l.sent).toUpperCase() !== 'TRUE'; }).length;

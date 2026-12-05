@@ -775,7 +775,8 @@
     var tiles = [
       ['Sent today', m.sentToday + '<span class="muted" style="font-size:18px;letter-spacing:-0.02em"> / ' + dailyCap() + '</span>', plural(mailboxes().length || 1, 'mailbox', 'mailboxes') + ' · ' + esc(str(setting('SEND_DAYS'))) + ' ' + esc(str(setting('SEND_START_HOUR'))) + ':00–' + esc(str(setting('SEND_END_HOUR'))) + ':00'],
       ['Reply rate · 30 days', m.sent30 ? pct(m.replyRate30) : '—', m.sent30 ? (m.replyRate30 >= 0.03 ? '<span class="chip good">At or above 3%</span>' : '<span class="chip warn">Below the 3% target</span>') : 'No first emails in 30 days'],
-      ['Bounce rate', m.firstSent ? pct(m.bounceRate) : '—', m.bounceRate * 100 >= bouncePause ? '<span class="chip warn">Over the ' + bouncePause + '% pause line</span>' : 'Sending pauses itself at ' + bouncePause + '%'],
+      ['Bounce rate · 30 days', m.sent30 ? pct(m.bounceRate30) : '—', !m.sent30 ? 'No first emails in 30 days' : m.bounceRate30 * 100 >= bouncePause ? '<span class="chip warn">Over the ' + bouncePause + '% pause line</span>' : 'Sending pauses itself at ' + bouncePause + '%'],
+      ['Bounce rate · all time', m.firstSent ? pct(m.bounceRate) : '—', m.firstSent ? m.bounced + ' of ' + plural(m.firstSent, 'first email') : 'No first emails yet'],
       ['Interested', m.interested, plural(m.replies, 'reply', 'replies') + ' in total'],
       ['Demos', m.demos, m.beta ? plural(m.beta, 'beta client') : 'Booked from replies'],
       ['Paying', m.won, '$250 a month each']

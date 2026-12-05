@@ -153,6 +153,7 @@
   var bt = makeRow(n++, 'beta', { sent1: 26, replied_at: ago(22, 2), reply_label: 'interested', reply_text: 'Happy to try the free month.', reply_draft: 'Brilliant. Setting you up today.', reply_sent_at: ago(22, 1), cio_synced_at: ago(19, 0) });
   makeRow(n++, 'lost', { sent1: 20, replied_at: ago(17, 0), reply_label: 'not_now', reply_text: 'We just signed with another tool, sorry.' });
   makeRow(n++, 'bounced', { sent1: 8, bounced_at: ago(8, 0) });
+  makeRow(n++, 'bounced', { sent1: 40, bounced_at: ago(40, 0) }); // outside the 30-day window: counts in all time only
   // skips with the reason the founder picked, so the Playbook has something to learn from
   ['size', 'size', 'size', 'size', 'size', 'wrong_person', 'wrong_person', 'weak_hook', 'weak_hook', 'weak_hook', 'wrong_country', 'not_a_fit', ''].forEach(function (r) {
     makeRow(n++, 'skipped', { skip_reason: r });

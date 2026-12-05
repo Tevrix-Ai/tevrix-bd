@@ -63,6 +63,10 @@ test('state loads, has no Date objects, counts make sense', () => {
   assert.strictEqual(s.metrics.approved, 2);
   assert.strictEqual(s.metrics.demos, 3, 'demo + beta count as demos');
   assert.ok(s.metrics.firstSent > 50 && s.metrics.replyRate > 0 && s.metrics.replyRate < 0.2);
+  assert.strictEqual(s.metrics.bounced, 2, 'all time counts both bounces');
+  assert.strictEqual(s.metrics.bounced30, 1, 'the 40-day-old bounce is outside 30 days');
+  assert.ok(Math.abs(s.metrics.bounceRate30 - 1 / s.metrics.sent30) < 1e-9);
+  assert.ok(Math.abs(s.metrics.bounceRate - 2 / s.metrics.firstSent) < 1e-9);
   assert.strictEqual(s.gates.g1.demos30, 2);
   assert.strictEqual(s.gates.g3.committed, 1);
   assert.strictEqual(s.gates.g2.asked, 4, 'everyone but "Not a fit"');
