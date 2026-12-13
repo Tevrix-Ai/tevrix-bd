@@ -100,7 +100,7 @@
     Object.keys(opts.sheets || {}).forEach(function (name) { sheets[name] = new Sheet(name, opts.sheets[name]); });
     var env = {
       activeUser: opts.activeUser || '', effectiveUser: opts.effectiveUser || 'bd@tevrixai.com',
-      editors: opts.editors || [], owner: opts.owner || opts.effectiveUser || 'bd@tevrixai.com', sheets: sheets, cache: {}
+      editors: opts.editors || [], owner: opts.owner || opts.effectiveUser || 'bd@tevrixai.com', sheets: sheets, cache: {}, cacheTtl: {}
     };
     var ss = {
       getSheetByName: function (n) { return sheets[n] || null; },
@@ -116,7 +116,7 @@
     };
     root.CacheService = { getScriptCache: function () { return {
       get: function (k) { return Object.prototype.hasOwnProperty.call(env.cache, k) ? env.cache[k] : null; },
-      put: function (k, v) { env.cache[k] = String(v); },
+      put: function (k, v, seconds) { env.cache[k] = String(v); env.cacheTtl[k] = seconds; },
       remove: function (k) { delete env.cache[k]; }
     }; } };
     root.LockService = { getScriptLock: function () { return { waitLock: function () {}, releaseLock: function () {} }; } };

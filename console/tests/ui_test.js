@@ -2,7 +2,10 @@
 'use strict';
 const path = require('path');
 const fs = require('fs');
-const { chromium } = require('playwright');
+// Playwright's own browser by default. With PW_CHANNEL=chrome (or msedge) it drives the browser already
+// installed, and the small playwright-core package is enough.
+let chromium;
+try { ({ chromium } = require('playwright')); } catch (e) { ({ chromium } = require('playwright-core')); }
 
 const file = 'file://' + path.join(__dirname, '..', 'dist', 'preview-test.html');
 const shots = path.join(__dirname, '..', 'dist', 'shots');
@@ -18,7 +21,7 @@ async function noOverflow(page, label) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
 
   // ---------------- desktop, light
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
@@ -296,6 +299,76 @@ async function noOverflow(page, label) {
   check(perr.length === 0, 'no phone page errors' + (perr.length ? ': ' + perr.join(' | ') : ''));
   await phone.close();
 
+  // ---------------- the last state is kept in the browser, shown at once on the next visit, then refreshed
+  const kctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await kctx.addInitScript(() => {
+    window.__HM_KEEP_STATE__ = true;
+    document.addEventListener('DOMContentLoaded', () => {
+      // The page has drawn once by now; the first server answer is still at least 180 ms away.
+      const who = document.querySelector('.who');
+      window.__atLoad = { stale: document.body.classList.contains('stale'), drawn: !!document.querySelector('.need .v'), who: who ? who.textContent : '' };
+      if (localStorage.getItem('hm-test-refuse')) window.uiGetStateJson = function () { throw new Error('No access for this account.'); };
+    });
+  });
+  const kp = await kctx.newPage();
+  const kerr = [];
+  kp.on('pageerror', (e) => kerr.push(e.message));
+  const fresh = () => kp.waitForFunction(() => !document.body.classList.contains('stale') && !!document.querySelector('.need .v') && /Updated/.test(document.querySelector('.who').textContent));
+  const setSaved = (edit, ageMs) => kp.evaluate(([src, age]) => {
+    const s = JSON.parse(localStorage.getItem('hm-state'));
+    new Function('s', src)(s);
+    localStorage.setItem('hm-state', JSON.stringify(s));
+    localStorage.setItem('hm-state-at', String(Date.now() - age));
+  }, [edit, ageMs]);
+  await kp.goto(file);
+  await fresh();
+  let at = await kp.evaluate(() => window.__atLoad);
+  check(!at.stale && !at.drawn, 'first visit: nothing saved, so the loading view shows');
+  check(await kp.evaluate(() => { const s = JSON.parse(localStorage.getItem('hm-state')); return !!(s && s.metrics && s.outreach.length) && Number(localStorage.getItem('hm-state-at')) > 0; }), 'the loaded state is saved in the browser');
+  await setSaved("s.me = 'saved@copy.example';", 3 * 3600e3);
+  await kp.reload();
+  await kp.waitForFunction(() => !!window.__atLoad);
+  at = await kp.evaluate(() => window.__atLoad);
+  check(at.stale && at.drawn, 'next visit: the saved copy is on screen before the server answers');
+  check(/saved@copy\.example/.test(at.who) && /Saved copy from 3 h ago · updating/.test(at.who), 'and it is marked as a saved copy with its age (' + at.who.replace(/\s+/g, ' ') + ')');
+  await fresh();
+  const who = await kp.textContent('.who');
+  check(/founder@tevrix\.example/.test(who) && /Updated just now/.test(who), 'fresh data replaces it and the mark goes away');
+  check(await kp.evaluate(() => JSON.parse(localStorage.getItem('hm-state')).me === 'founder@tevrix.example'), 'the fresh state is saved over the old copy');
+  await kp.keyboard.press('2');
+  await kp.waitForSelector('.q-item.on');
+  check(!!(await kp.textContent('.detail h2')), 'Review works after starting from a saved copy');
+  await kp.keyboard.press('1');
+  await kp.waitForSelector('.need .v');
+
+  await setSaved('', 25 * 3600e3);
+  await kp.reload();
+  await kp.waitForFunction(() => !!window.__atLoad);
+  at = await kp.evaluate(() => window.__atLoad);
+  check(!at.stale && !at.drawn, 'a copy older than a day is not shown');
+  await fresh();
+
+  await kp.evaluate(() => { localStorage.setItem('hm-state', '{not json'); localStorage.setItem('hm-state-at', String(Date.now() - 60000)); });
+  await kp.reload();
+  await kp.waitForFunction(() => !!window.__atLoad);
+  at = await kp.evaluate(() => window.__atLoad);
+  check(!at.stale, 'a damaged copy is ignored');
+  await fresh();
+
+  await kp.evaluate(() => { localStorage.setItem('hm-state', JSON.stringify({ metrics: {}, settings: {}, outreach: [] })); localStorage.setItem('hm-state-at', String(Date.now() - 60000)); });
+  await kp.reload();
+  await fresh();
+  check(await kp.isVisible('text=Run on AI gates'), 'a copy this page cannot draw is dropped and the page still loads');
+
+  await setSaved("s.me = 'saved@copy.example';", 60000);
+  await kp.evaluate(() => localStorage.setItem('hm-test-refuse', '1'));
+  await kp.reload();
+  await kp.waitForSelector('text=No access for this account');
+  check(!(await kp.evaluate(() => document.body.classList.contains('stale'))) && !(await kp.isVisible('.need .v')), 'if the refresh is refused, the saved copy is taken off the screen');
+  check(await kp.evaluate(() => localStorage.getItem('hm-state') === null), 'and removed from the browser');
+  check(kerr.length === 0, 'saved copy: no page errors' + (kerr.length ? ': ' + kerr.join(' | ') : ''));
+  await kctx.close();
+
   // ---------------- an empty Sheet, the way the real one starts
   const ectx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const ep = await ectx.newPage();
@@ -303,6 +376,8 @@ async function noOverflow(page, label) {
   ep.on('pageerror', (e) => eerr.push(e.message));
   await ep.goto('file://' + path.join(__dirname, '..', 'dist', 'preview-empty-test.html'));
   await ep.waitForSelector('.need .v');
+  // the preview itself keeps nothing, so a reload there still resets the sample data
+  check(await ep.evaluate(() => localStorage.getItem('hm-state') === null), 'the preview does not keep a copy of the state');
   for (const r of ['review', 'replies', 'pipeline', 'leads', 'linkedin', 'waitlist', 'playbook', 'controls', 'home']) {
     await ep.click(`.nav-item[data-to="${r}"]`);
     await wait(ep, 250);

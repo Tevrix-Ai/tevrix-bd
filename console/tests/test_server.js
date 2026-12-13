@@ -337,9 +337,72 @@ test('run buttons: clear error without Code.gs, call through with it', () => {
   assert.match(a.uiRun('intake').message, /3 new leads/);
 });
 
+test('state: leads carry only the columns the page shows, newest first, at most 400', () => {
+  const c = boot();
+  const skip = ['job_urls', 'people_found', 'pattern', 'ceo_name', 'email_source'];
+  const data = sheet(c, 'Leads').data, h = data[0];
+  skip.forEach((k) => assert.ok(h.indexOf(k) !== -1, k + ' is a real Leads column'));
+  // Give every row something in the skipped columns, so their absence below means they were left out.
+  data.forEach((r, i) => { if (i) skip.forEach((k) => { r[h.indexOf(k)] = 'x-' + k; }); });
+  const withCompany = (rows) => plain(rows).slice(1).filter((r) => String(r[h.indexOf('company')] || '').trim());
+  const expected = (rows) => withCompany(rows).map((r) => r[h.indexOf('lead_id')]).reverse().slice(0, 400);
+  let s = c.uiGetState();
+  assert.ok(s.leads.length > 5);
+  s.leads.forEach((l) => skip.forEach((k) => assert.ok(!(k in l), k + ' is not sent to the page')));
+  ['lead_id', 'company', 'domain', 'country', 'status', 'signal', 'notes', 'found_at', 'source', 'email', 'email_status', 'contact_name', '_row']
+    .forEach((k) => assert.ok(k in s.leads[0], k + ' is still sent'));
+  assert.deepStrictEqual(plain(s.leads.map((l) => l.lead_id)), expected(data), 'same leads in the same order as before');
+  const first = s.leads[0];
+  assert.strictEqual(data[first._row - 1][h.indexOf('lead_id')], first.lead_id, '_row still points at the Sheet row');
+  assert.strictEqual(s.metrics.leadsNew, s.leads.filter((l) => l.status === 'new').length);
+  // More than 400 leads, with a blank row in the middle: the newest 400 with a company are kept.
+  const blank = h.map(() => '');
+  data.push(blank.slice());
+  for (let i = 0; i < 450; i++) {
+    const r = blank.slice();
+    r[h.indexOf('lead_id')] = 'L-extra' + i; r[h.indexOf('company')] = 'Extra ' + i; r[h.indexOf('status')] = 'new';
+    data.push(r);
+  }
+  s = c.uiGetState();
+  assert.strictEqual(s.leads.length, 400);
+  assert.strictEqual(s.leads[0].lead_id, 'L-extra449');
+  assert.deepStrictEqual(plain(s.leads.map((l) => l.lead_id)), expected(data));
+  assert.strictEqual(s.metrics.leadsTotal, withCompany(data).length, 'the total still counts every lead, not only the 400 sent');
+  // A status change still returns the whole row, and the page can still read what it needs from it.
+  const row = c.uiSetLeadStatus(first.lead_id, 'parked');
+  assert.strictEqual(row.status, 'parked');
+});
+
+test('state as one JSON text: the same state the object call gives', () => {
+  const c = boot();
+  const text = c.uiGetStateJson();
+  assert.strictEqual(typeof text, 'string');
+  const a = JSON.parse(text), b = plain(c.uiGetState());
+  assert.ok(!hasDate(a));
+  delete a.now; delete b.now;
+  assert.deepStrictEqual(a, b);
+  assert.ok(a.outreach.length && a.leads.length && a.log.length && a.metrics.funnel.length === 8);
+  assert.throws(() => boot({ user: 'stranger@other.example' }).uiGetStateJson(), /No access/);
+});
+
+test('access list is remembered for six hours and cleared when DASHBOARD_USERS is saved', () => {
+  const c = boot();
+  c.uiGetState();
+  assert.strictEqual(c.env.cacheTtl.ui_allowed, 21600, 'six hours, the longest the script cache allows');
+  assert.ok(c.env.cache.ui_allowed.split(',').indexOf('founder@tevrix.example') !== -1);
+  // While it is cached, a new Sheet editor is not seen yet...
+  const late = boot({ user: 'late@tevrix.example' });
+  assert.throws(() => late.uiGetState(), /No access/);
+  // ...and saving DASHBOARD_USERS takes effect at once.
+  c.uiSetSetting('DASHBOARD_USERS', 'newhire@tevrix.example');
+  assert.strictEqual(c.env.cache.ui_allowed, undefined, 'saving the setting clears the remembered list');
+  c.uiGetState();
+  assert.ok(c.env.cache.ui_allowed.split(',').indexOf('newhire@tevrix.example') !== -1);
+});
+
 test('every public function checks access', () => {
   const c = boot({ user: 'stranger@other.example' });
-  const pub = ['uiGetState', 'uiGetRow', 'uiDecide', 'uiUndo', 'uiSaveDraft', 'uiToLinkedIn', 'uiReply', 'uiSetLabel', 'uiSetStage', 'uiAddLead', 'uiSetLeadStatus', 'uiLinkedIn', 'uiWaitlistAdd', 'uiWaitlistUpdate', 'uiDncAdd', 'uiSetSetting', 'uiRun', 'uiPlaybookDecide', 'uiPlaybookAdd'];
+  const pub = ['uiGetState', 'uiGetStateJson', 'uiGetRow', 'uiDecide', 'uiUndo', 'uiSaveDraft', 'uiToLinkedIn', 'uiReply', 'uiSetLabel', 'uiSetStage', 'uiAddLead', 'uiSetLeadStatus', 'uiLinkedIn', 'uiWaitlistAdd', 'uiWaitlistUpdate', 'uiDncAdd', 'uiSetSetting', 'uiRun', 'uiPlaybookDecide', 'uiPlaybookAdd'];
   pub.forEach((fn) => assert.throws(() => c[fn]('x', 'y', {}), /No access/, fn + ' must refuse strangers'));
   const names = Object.keys(c).filter((k) => /^ui[A-Z]\w*[^_]$/.test(k) && typeof c[k] === 'function');
   assert.deepStrictEqual(names.sort(), pub.slice().sort(), 'every ui* function that the page can call is in the access list');

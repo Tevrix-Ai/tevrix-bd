@@ -337,6 +337,8 @@
   @keyframes pulse { 50% { opacity: 0.55; } }
   .saved-tick { font: 500 11px/1 var(--mono); color: var(--good-text); letter-spacing: 0.08em; text-transform: uppercase; }
   .busy { cursor: progress; }
+  /* A saved copy is on screen while fresh data loads: dim it slightly so it does not read as current. */
+  .stale #main { opacity: .72; transition: opacity .2s var(--ease); }
   .busy .btn { pointer-events: none; }
 
   /* ---------- LinkedIn cards */
@@ -537,7 +539,7 @@
   // ================================================================ state
   var S = null;
   var ui = {
-    route: 'home', loading: true, error: null, lastLoad: 0, pending: false, drawer: null, flash: null, logAll: false,
+    route: 'home', loading: true, error: null, lastLoad: 0, stale: false, pending: false, drawer: null, flash: null, logAll: false,
     review: { tab: 'todo', sel: null, q: '', sort: 'score', angle: '', mobile: false, view: 'edit' },
     replies: { sel: null, mobile: false },
     pipe: { q: '', closed: false, view: 'board', needs: false, angle: '', country: '', filters: false, mstage: '', sort: { k: 'next', dir: 1 } },
@@ -621,13 +623,37 @@
   function isDirty(o, fields) { return !!(o && editsFor(o, fields)); }
 
   // ================================================================ load and render
+  // The last state is kept in this browser, so the next visit can show it at once while fresh data loads.
+  // The preview never keeps it (a reload there resets the sample data) unless a test asks for it.
+  var KEEP_STATE = !PREVIEW || !!window.__HM_KEEP_STATE__, STATE_KEY = 'hm-state', STATE_AT = 'hm-state-at', STATE_MAX_AGE = 24 * 3600e3;
+  function stash(json) {
+    if (!KEEP_STATE) return;
+    try { localStorage.setItem(STATE_KEY, json); localStorage.setItem(STATE_AT, String(Date.now())); }
+    catch (e) { unstash(); } // storage full or blocked: keep nothing rather than half a state
+  }
+  function unstash() { try { localStorage.removeItem(STATE_KEY); localStorage.removeItem(STATE_AT); } catch (e) {} }
+  function stashed() {
+    if (!KEEP_STATE) return null;
+    try {
+      var at = Number(localStorage.getItem(STATE_AT)), json = localStorage.getItem(STATE_KEY);
+      if (!json || !at || Date.now() - at > STATE_MAX_AGE || at > Date.now()) return null;
+      var d = JSON.parse(json);
+      return d && d.metrics && d.settings && d.outreach ? { at: at, state: d } : null;
+    } catch (e) { return null; }
+  }
+  function setStale(on) { ui.stale = on; document.body.classList.toggle('stale', on); }
+
   function load(quiet) {
     if (!quiet && !S) { ui.loading = true; render(); }
-    return call('uiGetState').then(function (d) {
-      S = d; ui.loading = false; ui.error = null; ui.lastLoad = Date.now();
+    return call('uiGetStateJson').then(function (d) {
+      var json = typeof d === 'string' ? d : JSON.stringify(d);
+      S = JSON.parse(json); ui.loading = false; ui.error = null; ui.lastLoad = Date.now();
+      setStale(false); stash(json);
       render();
     }).catch(function (e) {
       ui.loading = false;
+      // A saved copy that could not be refreshed even once is not shown: access may have been removed.
+      if (ui.stale) { S = null; setStale(false); unstash(); }
       if (!S) { ui.error = msg(e); render(); } else toast(msg(e), { err: true });
     });
   }
@@ -700,7 +726,7 @@
         '<button class="btn quiet small" data-act="help" title="Keyboard shortcuts (?)">Shortcuts</button>' +
         (S.sheetUrl ? '<a class="btn quiet small" href="' + esc(S.sheetUrl) + '" target="_blank" rel="noopener">Sheet ↗</a>' : '') +
       '</div>' +
-      '<div class="who">' + esc(S.me) + '<br>Updated ' + esc(rel(new Date(ui.lastLoad).toISOString())) + '</div>';
+      '<div class="who">' + esc(S.me) + '<br>' + (ui.stale ? 'Saved copy from ' : 'Updated ') + esc(rel(new Date(ui.lastLoad).toISOString())) + (ui.stale ? ' · updating…' : '') + '</div>';
   }
 
   function loadingView() {
@@ -2144,8 +2170,14 @@
   function start(hash) {
     var r = str(hash).replace(/^#/, '');
     ui.route = SCREENS[r] ? r : 'home';
-    render(true);
-    load();
+    var saved = stashed();
+    if (saved) {
+      S = saved.state; ui.loading = false; ui.lastLoad = saved.at; setStale(true);
+      // A copy saved by an older version of this page may not draw: drop it and start as if there were none.
+      try { render(true); } catch (e) { saved = null; S = null; ui.loading = true; setStale(false); unstash(); }
+    }
+    if (!saved) render(true);
+    load(!!saved);
   }
   try {
     if (!PREVIEW && window.google && google.script && google.script.url) {

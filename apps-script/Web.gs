@@ -26,6 +26,8 @@ var UI_PB_TYPES = ['segment', 'country', 'angle', 'writing', 'contact', 'example
 var UI_FULL_STAGES = { drafted: 1, approved: 1, replied: 1 };
 var UI_LONG_FIELDS = ['email_1', 'follow_up_1', 'follow_up_2', 'linkedin_note', 'dossier',
   'reviewer_notes', 'reply_text', 'reply_draft', 'subject', 'fit_reason'];
+// Leads columns no console screen shows. Leaving them out makes the state a good deal smaller.
+var UI_LEAD_SKIP = ['job_urls', 'people_found', 'pattern', 'ceo_name', 'email_source'];
 var UI_SET_STAGES = { replied: 1, demo: 1, beta: 1, won: 1, lost: 1, dnc: 1, finished: 1 };
 var UI_LABELS = ['interested', 'not_now', 'wrong_person', 'unsubscribe', 'out_of_office', 'other'];
 // Function names as they are in Code.gs. sendNow and checkNow are the menu versions of the timers'
@@ -73,7 +75,8 @@ function uiAllowed_(email) {
     try { set[String(Session.getEffectiveUser().getEmail()).toLowerCase()] = 1; } catch (e) {}
     uiList_(uiSettings_().DASHBOARD_USERS).forEach(function (e) { set[e] = 1; });
     list = Object.keys(set).filter(Boolean).join(',');
-    cache.put('ui_allowed', list, 600);
+    // Six hours is the longest the script cache keeps a value. Saving DASHBOARD_USERS clears it at once.
+    cache.put('ui_allowed', list, 21600);
   }
   return list.split(',').indexOf(email) !== -1;
 }
@@ -360,13 +363,12 @@ function uiGetState() {
   });
 
   var leadsT = uiTable_(UI_TABS.LEADS), leads = [];
-  leadsT.rows.forEach(function (r, i) {
-    if (!uiStr_(r[leadsT.col.company])) return;
-    leads.push(uiObj_(leadsT, i));
-  });
-  // Newest first, at most 400 rows to keep the page quick.
-  leads.reverse();
-  leads = leads.slice(0, 400);
+  var leadFields = leadsT.headers.filter(function (h) { return h && UI_LEAD_SKIP.indexOf(h) === -1; });
+  // Newest first, at most 400 rows, and only the columns the page shows, to keep the page quick.
+  for (var li = leadsT.rows.length - 1; li >= 0 && leads.length < 400; li--) {
+    if (!uiStr_(leadsT.rows[li][leadsT.col.company])) continue;
+    leads.push(uiObj_(leadsT, li, leadFields));
+  }
 
   var liT = uiTable_(UI_TABS.LI), linkedin = [];
   liT.rows.forEach(function (r, i) { if (uiStr_(r[liT.col.name])) linkedin.push(uiObj_(liT, i)); });
@@ -493,6 +495,14 @@ function uiGetState() {
     outreach: outreach, leads: leads, linkedin: linkedin, waitlist: waitlist,
     hasWaitlist: !!wSheet, playbook: playbook, hasPlaybook: !!pbSheet, skipReasons: UI_SKIP_REASONS, dnc: dnc.slice(0, 100), dncCount: dnc.length, log: log
   };
+}
+
+/**
+ * The same state as one JSON text. Apps Script hands a long string to the page much faster than a large
+ * nested object, so the page calls this one and parses it.
+ */
+function uiGetStateJson() {
+  return JSON.stringify(uiGetState());
 }
 
 /** One Outreach row with all its text (for rows the state call sends in short form). */
