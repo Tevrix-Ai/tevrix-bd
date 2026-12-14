@@ -5,11 +5,11 @@ Researched 8 Nov 2026 from hireminds.tevrixai.com and the public sources listed 
 
 ## Confirm these first (they decide what every email may claim)
 
-1. **Name.** The site's heading says **HireMind AI**; this repo, the Sheet and the signature say **HireMinds**. Pick one before anything sends.
+1. **Name.** Decided 14 Dec 2026: **HireMind AI** everywhere. (Before: the site's heading said **HireMind AI**; this repo, the Sheet and the signature said **HireMinds**.)
 2. **One-line promise.** The site's line is *"Hire smarter. In hours, not weeks."* Proposed plain version for emails: **"HireMinds runs the first-round interview for every applicant by voice and gives you a scored shortlist the same day."** Confirm or rewrite.
 3. **Proof point.** The site has no customer, time-saved or accuracy figure (the dashboard numbers are sample data). Until there is a real one, emails make no performance claims at all. The 60-second proof video (checklist step 15) is the best stand-in.
 4. **Fit for our segments.** Several features are developer-specific (GitHub analysis, live coding). Our targets mostly hire sales, customer service, hospitality and care staff. Confirm the voice interview and scorecard work well for those roles, and which languages it supports (UAE and Singapore will ask).
-5. **Price.** The site shows a credit-based free trial (10 credits). The plan says $250/month with a free beta month. Emails offer only the free beta month; confirm that is what a prospect gets when they say yes.
+5. **Offer.** Decided 14 Dec 2026: emails offer the first 2–3 hires free (this replaces the free beta month below). **Price.** The site shows a credit-based free trial (10 credits). The plan says $250/month with a free beta month. Emails offer only the free beta month; confirm that is what a prospect gets when they say yes.
 6. **Candidate transparency.** Every angle below assumes HireMinds tells candidates up front that an AI runs the first round and that a person makes the decision. If that is not true yet, angle 3 is off the table.
 
 ## Angle 1 — Volume screening

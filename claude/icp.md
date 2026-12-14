@@ -1,4 +1,4 @@
-# Ideal customer profile — HireMinds
+# Ideal customer profile — HireMind AI
 
 Score each lead 1–5. Write the score in `score` and one line in `fit_reason`.
 

@@ -264,12 +264,13 @@ function sendSequence_(t, r, kind, S, dnc, testMode, ignoreWindow) {
   }
 
   var angle = String(t.get(r, 'angle'));
-  body = withProduct_(String(body), S, angle);
+  var mail = composeSequence_(String(body), S, angle, kind === 'first');
   var res = sendRaw_({
     to: testMode ? S.TEST_RECIPIENT : email,
     subject: (testMode ? '[TEST] ' : '') + subject,
-    body: withSignature_(body, S, false, angle),
-    html: htmlFor_(body, S, false, angle),
+    body: mail.text,
+    html: mail.html,
+    noLogo: mail.designed,
     S: S,
     threadId: kind === 'first' ? null : threadId,
     inReplyTo: kind === 'first' ? null : String(t.get(r, 'message_id'))
@@ -317,7 +318,7 @@ function sigParts_(S, isReply, angle) {
   return {
     name: perAccount_(S.SENDER_NAME),
     title: perAccount_(S.SENDER_TITLE),
-    company: String(S.COMPANY_LINE || '').trim(),
+    company: companyLine_(S),
     email: perAccount_(S.SIG_EMAIL),
     website: String(S.SIG_WEBSITE || '').trim(),
     linkedin: String(S.SIG_LINKEDIN || '').trim(),
@@ -390,17 +391,17 @@ function htmlFor_(body, S, isReply, angle) {
 
 // ------------------------------------------------------------------ product link and formatting
 //
-// HireMinds emails carry the product page (Settings PRODUCT_URL, e.g. https://hireminds.tevrixai.com):
+// Product (HireMind AI) emails carry the product page (Settings PRODUCT_URL, e.g. https://hireminds.tevrixai.com):
 // in the signature of every HireMinds email and reply, and in the body of every sequence email. Drafts can
 // mark text **bold**; the HTML version shows it bold and turns web addresses into links, the plain-text
 // version drops the asterisks. Partner outreach (angle = partner) is about Tevrix services, so it gets neither.
 
-/** {name, url, host} for HireMinds emails, or null (partner emails, or no PRODUCT_URL). */
+/** {name, url, host} for product (HireMind AI) emails, or null (partner emails, or no PRODUCT_URL). */
 function product_(S, angle) {
   var url = String(S.PRODUCT_URL || '').trim();
   if (!url || String(angle || '').toLowerCase() === 'partner') return null;
   if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-  return { name: String(S.PRODUCT_NAME || 'HireMinds').trim(), url: url,
+  return { name: String(S.PRODUCT_NAME || 'HireMind AI').trim(), url: url,
     host: url.replace(/^https?:\/\//i, '').replace(/\/+$/, '') };
 }
 
@@ -408,8 +409,162 @@ function product_(S, angle) {
 function withProduct_(body, S, angle) {
   var p = product_(S, angle);
   body = String(body);
-  if (!p || body.toLowerCase().indexOf(p.host.toLowerCase()) >= 0) return body;
+  if (!p || designParts_(body) || body.toLowerCase().indexOf(p.host.toLowerCase()) >= 0) return body;
   return body.replace(/\s+$/, '') + '\n\n**See how ' + p.name + ' works: ' + p.host + '**';
+}
+
+/** The title already says the company ("Founder, Tevrix AI"): leave COMPANY_LINE out so it is not said twice. */
+function companyLine_(S) {
+  var company = String(S.COMPANY_LINE || '').trim(), title = String(perAccount_(S.SENDER_TITLE) || '');
+  return company && title.toLowerCase().indexOf(company.toLowerCase()) >= 0 ? '' : company;
+}
+
+// ------------------------------------------------------------------ designed first email (HireMind AI)
+//
+// A first email whose draft has an [offer] line goes out in the HireMind AI layout: the personal opening,
+// a "cost of hiring" box from the [cost] line, the three automated steps, the offer panel with a button to
+// the product page, the ask and a short signature. The draft stays plain text in the Sheet:
+//
+//   Hi Priya,
+//
+//   <opening: observation and implication>
+//
+//   [cost] 150+ applications | for each UK hospitality vacancy in H1 2026. | Jobtrain Talent Insights, Q3 2026
+//   [offer] your barista and host roles
+//
+//   <ask>
+//
+// [cost] is optional (figure | what it means | source). Follow-ups, replies, partner emails and drafts with
+// no [offer] line keep the plain layout; marker lines never reach a prospect as raw text.
+
+var DESIGN_STEPS = [
+  ['A candidate applies', 'to your role, as they do today.'],
+  ['{name} interviews them', 'straight away, at any hour, with the same questions for everyone.'],
+  ['Your team gets a scored shortlist', 'with full transcripts. A person still makes every decision.']
+];
+var DESIGN_ORANGE = '#C2410C';
+
+/** {before:[paragraphs], cost:{figure, detail, source}|null, offer:'…', after:[paragraphs]}, or null with no [offer] line. */
+function designParts_(body) {
+  var cost = null, offer = null, before = [], after = [];
+  String(body || '').replace(/\r/g, '').split('\n').forEach(function (line) {
+    var m = line.match(/^\s*\[cost\]\s*(.*)$/i);
+    if (m) {
+      var p = m[1].split('|').map(function (s) { return s.trim(); });
+      if (p[0]) cost = { figure: p[0], detail: p[1] || '', source: p.slice(2).join(' | ').trim() };
+      return;
+    }
+    m = line.match(/^\s*\[offer\]\s*(.*)$/i);
+    if (m) { offer = m[1].trim(); return; }
+    (offer === null ? before : after).push(line);
+  });
+  if (offer === null) return null;
+  var paras = function (lines) {
+    return lines.join('\n').split(/\n\s*\n/).map(function (s) { return s.trim(); }).filter(Boolean);
+  };
+  return { before: paras(before), cost: cost, offer: offer, after: paras(after) };
+}
+
+/** Draft text with any [cost] / [offer] lines removed (for emails that do not use the layout). */
+function stripDesignMarkers_(body) {
+  return String(body || '').replace(/^[ \t]*\[(cost|offer)\][^\n]*\n?/gim, '').replace(/\n{3,}/g, '\n\n');
+}
+
+function offerHeadline_(S) { return String(S.OFFER_HEADLINE || 'Your first 2–3 hires, free').trim(); }
+
+/** One sequence email: {text, html, designed}. Only a first email with an [offer] line and a product uses the layout. */
+function composeSequence_(body, S, angle, isFirst) {
+  var p = product_(S, angle);
+  var parts = isFirst && p ? designParts_(body) : null;
+  if (parts) {
+    return { text: designedText_(parts, S, angle), html: truthy_(S.PLAIN_TEXT_ONLY) ? null : designedHtml_(parts, S, angle), designed: true };
+  }
+  body = withProduct_(stripDesignMarkers_(body), S, angle);
+  return { text: withSignature_(body, S, false, angle), html: htmlFor_(body, S, false, angle), designed: false };
+}
+
+/** The plain-text part of a designed email (also what text-only mail apps show). */
+function designedText_(parts, S, angle) {
+  var p = product_(S, angle), out = parts.before.map(plainText_);
+  if (parts.cost) {
+    out.push('The cost of hiring today: ' + parts.cost.figure + (parts.cost.detail ? ' ' + parts.cost.detail : '') +
+      (parts.cost.source ? ' (Source: ' + parts.cost.source + ')' : ''));
+  }
+  out.push(p.name + ' automates that first round:\n' + DESIGN_STEPS.map(function (s, i) {
+    return (i + 1) + '. ' + s[0].replace('{name}', p.name) + ' ' + s[1];
+  }).join('\n'));
+  out.push('Our offer: ' + offerHeadline_(S).replace(/^your/i, 'your') + (parts.offer ? ', on ' + parts.offer : '') + '. You pay nothing.\n' +
+    'See how ' + p.name + ' works: ' + p.host);
+  out = out.concat(parts.after.map(plainText_));
+  var g = sigParts_(S, false, angle), sig = [g.name];
+  if (g.title) sig.push(g.title);
+  if (g.company) sig.push(g.company);
+  if (g.email) sig.push(g.email);
+  out.push(sig.join('\n'));
+  var small = [g.optOut, g.postal].filter(Boolean);
+  if (small.length) out.push(small.join('\n'));
+  return out.join('\n\n');
+}
+
+/** The HTML part of a designed email: tables and inline styles only, 600px wide, readable on a phone. */
+function designedHtml_(parts, S, angle) {
+  var p = product_(S, angle), g = sigParts_(S, false, angle), O = DESIGN_ORANGE;
+  var font = 'font-family:Arial,Helvetica,sans-serif;';
+  var para = function (s) { return '<p style="margin:0 0 14px">' + inlineHtml_(s).replace(/\n/g, '<br>') + '</p>'; };
+  var row = function (inner, pad) { return '<tr><td style="padding:' + pad + '">' + inner + '</td></tr>'; };
+  var nameHtml = esc_(p.name).replace(/ AI$/, ' <span style="color:' + O + '">AI</span>');
+  var h = [];
+  h.push('<tr><td style="height:5px;background:' + O + ';font-size:0;line-height:0">&nbsp;</td></tr>');
+  h.push(row('<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>' +
+    '<td style="font-size:18px;font-weight:bold;color:#1F1F1F">' + nameHtml + '</td>' +
+    '<td style="padding-left:10px;font-size:12px;color:#8A8178">by Tevrix AI</td></tr></table>', '22px 32px 0'));
+  h.push(row('<div style="font-size:15px;line-height:1.6">' + parts.before.map(para).join('') + '</div>', '20px 32px 0'));
+  if (parts.cost) {
+    h.push(row('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" ' +
+      'style="background:#FFF7ED;border-left:4px solid ' + O + ';border-radius:6px"><tr><td style="padding:16px 18px">' +
+      '<div style="font-size:12px;font-weight:bold;letter-spacing:0.6px;text-transform:uppercase;color:' + O + '">The cost of hiring today</div>' +
+      '<div style="font-size:26px;font-weight:bold;color:#1F1F1F;padding:6px 0 2px">' + esc_(parts.cost.figure) + '</div>' +
+      (parts.cost.detail ? '<div style="font-size:14px;line-height:1.5;color:#4A4540">' + esc_(parts.cost.detail) + '</div>' : '') +
+      (parts.cost.source ? '<div style="font-size:11px;color:#8A8178;padding-top:6px">Source: ' + esc_(parts.cost.source) + '</div>' : '') +
+      '</td></tr></table>', '4px 32px 0'));
+  }
+  var steps = DESIGN_STEPS.map(function (s, i) {
+    var last = i === DESIGN_STEPS.length - 1;
+    return '<tr><td width="34" valign="top" style="padding:0 0 ' + (last ? 0 : 12) + 'px">' +
+      '<div style="width:26px;height:26px;border-radius:13px;background:' + O + ';color:#FFFFFF;font-size:13px;font-weight:bold;text-align:center;line-height:26px">' + (i + 1) + '</div></td>' +
+      '<td valign="top" style="padding:3px 0 ' + (last ? 0 : 12) + 'px;font-size:14px;line-height:1.5"><b>' + esc_(s[0].replace('{name}', p.name)) + '</b> ' + esc_(s[1]) + '</td></tr>';
+  }).join('');
+  h.push(row('<div style="font-size:15px;line-height:1.6;margin:0 0 12px"><b>' + esc_(p.name) + ' automates that first round:</b></div>' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' + steps + '</table>', '22px 32px 0'));
+  h.push(row('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#1F1F1F;border-radius:10px">' +
+    '<tr><td align="center" style="padding:22px 20px">' +
+    '<div style="font-size:12px;font-weight:bold;letter-spacing:0.6px;text-transform:uppercase;color:#FDBA74">Our offer</div>' +
+    '<div style="font-size:22px;font-weight:bold;color:#FFFFFF;padding:6px 0 4px">' + esc_(offerHeadline_(S)) + '</div>' +
+    '<div style="font-size:14px;line-height:1.5;color:#D6D3D1;padding:0 0 16px">' +
+      (parts.offer ? 'We set it up on ' + esc_(parts.offer) + '. ' : '') + 'You pay nothing.</div>' +
+    '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" style="border-radius:8px;background:' + O + '">' +
+    '<a href="' + esc_(p.url) + '" style="display:inline-block;padding:12px 26px;font-size:15px;font-weight:bold;color:#FFFFFF;text-decoration:none;border-radius:8px">See how ' + esc_(p.name) + ' works</a>' +
+    '</td></tr></table>' +
+    '<div style="font-size:12px;color:#A8A29E;padding-top:10px">' + esc_(p.host) + '</div>' +
+    '</td></tr></table>', '24px 32px 0'));
+  if (parts.after.length) {
+    h.push(row('<div style="font-size:15px;line-height:1.6">' + parts.after.map(para).join('') + '</div>', '22px 32px 0'));
+  }
+  var sig = ['<div style="font-size:14px;font-weight:bold;color:#1F1F1F">' + esc_(g.name) + '</div>'];
+  if (g.title) sig.push('<div>' + esc_(g.title) + '</div>');
+  if (g.company) sig.push('<div>' + esc_(g.company) + '</div>');
+  if (g.email) sig.push('<div><a href="mailto:' + esc_(g.email) + '" style="color:' + O + ';text-decoration:none">' + esc_(g.email) + '</a></div>');
+  h.push(row('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #EEE9E3">' +
+    '<tr><td style="padding-top:16px;font-size:13px;line-height:1.55;color:#4A4540">' + sig.join('') + '</td></tr></table>', '24px 32px 26px'));
+  var small = [g.optOut, g.postal].filter(Boolean).map(esc_);
+  if (small.length) {
+    h.push('<tr><td style="background:#FAF8F6;padding:12px 32px;font-size:11px;line-height:1.5;color:#8A8178;border-top:1px solid #EEE9E3">' + small.join('<br>') + '</td></tr>');
+  }
+  return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F3F1EE">' +
+    '<tr><td align="center" style="padding:24px 12px">' +
+    '<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#FFFFFF;' +
+    'border-radius:12px;overflow:hidden;border:1px solid #E7E2DC;' + font + 'color:#1F1F1F">' + h.join('') + '</table>' +
+    '</td></tr></table>';
 }
 
 function plainText_(s) {
@@ -436,7 +591,7 @@ function sendRaw_(o) {
   var name = perAccount_(o.S.SENDER_NAME);
   var raw = buildRaw_({
     from: from, fromName: name, to: o.to, subject: o.subject, body: o.body,
-    html: o.html || null, inlineLogo: !!o.html && !String(o.S.LOGO_URL || '').trim(),
+    html: o.html || null, inlineLogo: !!o.html && !o.noLogo && !String(o.S.LOGO_URL || '').trim(),
     inReplyTo: o.inReplyTo, references: o.references
   });
   var req = { raw: Utilities.base64EncodeWebSafe(raw, Utilities.Charset.UTF_8) };
@@ -947,9 +1102,9 @@ function sendTestEmail() {
   for (var r = 2; r <= t.lastRow; r++) {
     if (t.get(r, 'email_1') && t.get(r, 'subject')) { subject = t.get(r, 'subject'); body = t.get(r, 'email_1'); break; }
   }
-  body = withProduct_(String(body), S, '');
-  var res = sendRaw_({ to: to, subject: '[TEST] ' + subject, body: withSignature_(body, S),
-    html: htmlFor_(body, S), S: S });
+  var mail = composeSequence_(String(body), S, '', true);
+  var res = sendRaw_({ to: to, subject: '[TEST] ' + subject, body: mail.text,
+    html: mail.html, noLogo: mail.designed, S: S });
   log_('test_email', '', to + ' thread ' + res.threadId);
   toast_('Test email sent to ' + to + ' from ' + (perAccount_(S.SEND_AS) || me_()) + '.');
 }
@@ -1157,5 +1312,6 @@ function toast_(msg) {
 if (typeof module !== 'undefined') {
   module.exports = { HEADERS: HEADERS, COUNTRY_TZ: COUNTRY_TZ, stripQuoted_: stripQuoted_, OOO_RE: OOO_RE,
     UNSUB_RE: UNSUB_RE, addr_: addr_, list_: list_, isDnc_: isDnc_, encodeHeader_: encodeHeader_,
-    withSignature_: withSignature_, htmlEmail_: htmlEmail_, buildRaw_: buildRaw_, waUrl_: waUrl_ };
+    withSignature_: withSignature_, htmlEmail_: htmlEmail_, buildRaw_: buildRaw_, waUrl_: waUrl_,
+    designParts_: designParts_, composeSequence_: composeSequence_, stripDesignMarkers_: stripDesignMarkers_ };
 }

@@ -117,6 +117,10 @@ async function noOverflow(page, label) {
   check(await page.isDisabled('[data-act="approve"]'), 'risky address cannot be approved');
   await page.click('[data-act="review-view"][data-v="sent"]');
   check(await page.isVisible('.mail-head >> text=Test mode'), 'As sent view shows test mode');
+  check(await page.isVisible('.mail-body >> text=Our offer') && await page.isVisible('.mail-body >> text=The cost of hiring today'),
+    'As sent shows a designed draft in the HireMind AI layout');
+  check(!(await page.textContent('.mail-body')).includes('[offer]'), 'As sent hides the [cost] and [offer] lines');
+  await page.screenshot({ path: path.join(shots, 'review-designed.png') });
   await page.click('[data-act="to-li"]');
   await page.waitForSelector('.toast.show >> text=LinkedIn');
   check(true, 'moved to LinkedIn');
