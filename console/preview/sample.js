@@ -57,7 +57,7 @@
       signal: '22 teaching roles open for the January term, most posted 6+ weeks ago.',
       fit: 'Long-open roles before a hard term start date. Speed is what she needs.',
       subject: 'January term roles at Brightpath',
-      e1: 'Hi Sara,\n\nBrightpath still has 22 teaching roles open for January, and most have been live for over six weeks. With term dates fixed, every week counts.\n\n**HireMinds (hireminds.example) interviews every applicant for your teaching roles the day they apply and gives you a scored shortlist with transcripts.**\n\nWould it help to see it on your Maths teacher role?',
+      e1: 'Hi Sara,\n\nBrightpath still has 22 teaching roles open for January, and most have been live for over six weeks. With term dates fixed, every week counts.\n\n[cost] About 8 weeks | to hire in the UK on average, up from just under 5 a year earlier. | Totaljobs survey of 900 HR leaders, Oct 2025\n[offer] your January teaching roles\n\nShall I set it up on the Maths teacher role? Just reply "yes".',
       f1: 'Sara, following up before the term rush. Happy to run one role through HireMinds so you can judge the shortlist yourself. Shall I?',
       f2: 'Last one from me. If January hiring is sorted, all good. If not, reply and I will set up the test role.',
       li: 'Hi Sara, saw Brightpath is hiring 22 teachers for January. HireMinds runs first-round interviews so roles fill faster. Would love to connect.',
@@ -201,7 +201,7 @@
     ['ALERT_EMAILS', 'founders@tevrix.example', ''], ['GITHUB_OWNER', 'tevrix-ai', ''], ['GITHUB_REPO', 'tevrix-bd', ''], ['INTAKE_WORKFLOW', 'intake.yml', ''],
     ['AGENCIES_WORKFLOW', 'agencies.yml', ''], ['AGENCIES_DAY', 'Mon', ''], ['CIO_REGION', 'us', ''],
     ['FOUNDERS', 'Founder A, Founder B', ''], ['SIG_LINKEDIN', 'https://www.linkedin.com/in/example', ''], ['SIG_WHATSAPP', '#ERROR!', ''], ['WHATSAPP_ON_ALL_EMAILS', false, ''],
-    ['SIG_WEBSITE', 'www.tevrix.example', ''], ['PRODUCT_NAME', 'HireMinds', ''], ['PRODUCT_URL', 'https://hireminds.example', 'Linked in every HireMinds email'], ['LOGO_URL', '', ''], ['DASHBOARD_USERS', '', 'Extra people who can open the console']
+    ['SIG_WEBSITE', 'www.tevrix.example', ''], ['PRODUCT_NAME', 'HireMind AI', ''], ['PRODUCT_URL', 'https://hireminds.example', 'Linked in every HireMinds email'], ['LOGO_URL', '', ''], ['DASHBOARD_USERS', '', 'Extra people who can open the console']
   ];
 
   var sheets = {
