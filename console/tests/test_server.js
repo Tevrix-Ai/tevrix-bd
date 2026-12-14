@@ -383,7 +383,7 @@ test('state as one JSON text: the same state the object call gives', () => {
   delete a.now; delete b.now; delete a.perf; delete b.perf;
   assert.deepStrictEqual(a, b);
   // The timings that come with it: one figure for every tab read, sizes for every part, and they add up.
-  ['access', 'settings', 'outreach', 'leads', 'linkedin', 'waitlist', 'playbook', 'dnc', 'log', 'numbers', 'setting_notes', 'to_text', 'total']
+  ['access', 'settings', 'outreach', 'leads', 'linkedin', 'waitlist', 'playbook', 'dnc', 'log', 'numbers', 'to_text', 'total']
     .forEach((k) => assert.ok(Number.isFinite(perf.ms[k]) && perf.ms[k] >= 0, 'time for ' + k));
   const parts = Object.keys(perf.ms).filter((k) => k !== 'total').reduce((n, k) => n + perf.ms[k], 0);
   assert.ok(perf.ms.total >= parts, 'the total covers every part');
@@ -408,6 +408,50 @@ test('access list is remembered for six hours and cleared when DASHBOARD_USERS i
   assert.strictEqual(c.env.cache.ui_allowed, undefined, 'saving the setting clears the remembered list');
   c.uiGetState();
   assert.ok(c.env.cache.ui_allowed.split(',').indexOf('newhire@tevrix.example') !== -1);
+});
+
+test('state: every tab is read in one go, Settings once, and long tabs by their tail', () => {
+  const c = boot();
+  const tabs = ['Settings', 'Outreach', 'Leads', 'LinkedIn', 'Do not contact', 'Log', 'Playbook', 'Waitlist'];
+  const before = plain(c.uiGetState());
+  tabs.forEach((t) => { if (sheet(c, t)) sheet(c, t).reads = 0; });
+  const s = plain(c.uiGetState());
+  tabs.forEach((t) => { if (sheet(c, t)) assert.strictEqual(sheet(c, t).reads, 1, t + ' is read once per load'); });
+  delete s.now; delete before.now; delete s.perf; delete before.perf;
+  assert.deepStrictEqual(s, before);
+  assert.ok(Object.keys(s.settings).length > 5 && Object.keys(s.settingNotes).length >= 0);
+
+  // An empty tab (header row only, or nothing at all) still loads.
+  const e = boot();
+  sheet(e, 'Waitlist').data.length = 1;
+  sheet(e, 'Do not contact').data.length = 0;
+  const es = e.uiGetState();
+  assert.strictEqual(es.waitlist.length, 0);
+  assert.strictEqual(es.dnc.length, 0);
+
+  // LinkedIn: 700 requests in the tab. The newest 300 are sent, each still pointing at its own Sheet row.
+  const k = boot();
+  const li = sheet(k, 'LinkedIn').data, h = li[0];
+  const col = (n) => h.indexOf(n);
+  for (let i = 0; i < 700; i++) {
+    const r = h.map(() => '');
+    r[col('name')] = 'Person ' + i; r[col('company')] = 'Co ' + i; r[col('sent')] = i % 2 === 0; r[col('lead_id')] = 'L-li' + i;
+    li.push(r);
+  }
+  sheet(k, 'LinkedIn').reads = 0;
+  const ks = k.uiGetState();
+  assert.strictEqual(sheet(k, 'LinkedIn').reads, 2, 'a long tab takes the header row and the tail');
+  assert.strictEqual(ks.linkedin.length, 300);
+  assert.strictEqual(ks.linkedin[0].name, 'Person 699');
+  assert.strictEqual(ks.linkedin[299].name, 'Person 400');
+  ks.linkedin.forEach((l) => assert.strictEqual(li[l._row - 1][col('name')], l.name, '_row points at the right Sheet row'));
+  assert.strictEqual(ks.metrics.linkedinToSend, 150, 'counted over the 300 shown, as before');
+  assert.strictEqual(ks.perf.rows.linkedin, 400);
+  // Ticking one of them still finds its row.
+  const pick = ks.linkedin[5];
+  const done = k.uiLinkedIn(pick._row, pick.name, { sent: true });
+  assert.strictEqual(done.sent, true);
+  assert.strictEqual(li[pick._row - 1][col('sent')], true);
 });
 
 test('every public function checks access', () => {

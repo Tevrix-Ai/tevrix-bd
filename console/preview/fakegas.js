@@ -23,6 +23,8 @@
     return max;
   };
   Sheet.prototype.getRange = function (r, c, nr, nc) { return new Range(this, r, c, nr || 1, nc || 1); };
+  // A1 to the last cell with content, as Apps Script gives it; an empty tab is one blank cell.
+  Sheet.prototype.getDataRange = function () { return new Range(this, 1, 1, Math.max(this.getLastRow(), 1), Math.max(this.getLastColumn(), 1)); };
   Sheet.prototype.appendRow = function (row) {
     this.data.length = this.getLastRow();
     this.data.push(row.slice());
@@ -31,6 +33,7 @@
 
   function Range(sheet, r, c, nr, nc) { this.sheet = sheet; this.r = r; this.c = c; this.nr = nr; this.nc = nc; }
   Range.prototype.getValues = function () {
+    this.sheet.reads = (this.sheet.reads || 0) + 1; // tests count how many reads a tab takes
     var out = [];
     for (var i = 0; i < this.nr; i++) {
       var src = this.sheet.data[this.r - 1 + i] || [], row = [];

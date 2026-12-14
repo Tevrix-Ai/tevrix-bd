@@ -104,12 +104,23 @@ function uiNoAccessHtml_(me) {
 function uiTable_(name, tail) {
   var sh = SpreadsheetApp.getActive().getSheetByName(name);
   if (!sh) throw new Error('The "' + name + '" tab is missing from the Sheet.');
-  var lastRow = sh.getLastRow(), lastCol = sh.getLastColumn();
-  if (!lastRow || !lastCol) return { sh: sh, headers: [], col: {}, rows: [], offset: 0 };
-  var headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
-  var start = 2;
-  if (tail && lastRow - 1 > tail) start = lastRow - tail + 1;
-  var rows = lastRow >= start ? sh.getRange(start, 1, lastRow - start + 1, lastCol).getValues() : [];
+  // Every call to the Sheet costs time, however small the tab, so a tab is read in as few calls as possible:
+  // one for the whole tab, or for a long tab's tail one for the header row and one for the last rows.
+  var headers, rows, start = 2;
+  var lastRow = tail ? sh.getLastRow() : 0;
+  if (tail && lastRow - 1 > tail) {
+    var lastCol = sh.getLastColumn();
+    start = lastRow - tail + 1;
+    headers = sh.getRange(1, 1, 1, lastCol).getValues()[0];
+    rows = sh.getRange(start, 1, lastRow - start + 1, lastCol).getValues();
+  } else {
+    var all = sh.getDataRange().getValues();
+    // An empty tab comes back as a single blank cell.
+    if (!all.length || (all.length === 1 && all[0].length === 1 && all[0][0] === '')) return { sh: sh, headers: [], col: {}, rows: [], offset: 0 };
+    headers = all[0];
+    rows = all.slice(1);
+  }
+  headers = headers.map(function (h) { return String(h).trim(); });
   var col = {};
   headers.forEach(function (h, i) { if (h) col[h] = i; });
   return { sh: sh, headers: headers, col: col, rows: rows, offset: start - 2 };
@@ -224,7 +235,10 @@ function uiLeadId_(key) {
 }
 
 function uiSettings_() {
-  var t = uiTable_(UI_TABS.SET), out = {};
+  return uiSettingsOf_(uiTable_(UI_TABS.SET));
+}
+function uiSettingsOf_(t) {
+  var out = {};
   t.rows.forEach(function (r) {
     var k = uiStr_(r[t.col.key]);
     if (k) out[k] = uiVal_(r[t.col.value]);
@@ -352,7 +366,8 @@ function uiGetState() {
   var me = uiGuard_();
   lap('access');
   var ss = SpreadsheetApp.getActive();
-  var settings = uiSettings_();
+  var setT = uiTable_(UI_TABS.SET), settings = uiSettingsOf_(setT), settingNotes = {};
+  if (setT.col.notes !== undefined) setT.rows.forEach(function (r) { var k = uiStr_(r[setT.col.key]); if (k) settingNotes[k] = uiStr_(r[setT.col.notes]); });
   var now = new Date(), today = uiDay_(now), d30 = new Date(now.getTime() - 30 * 864e5);
 
   lap('settings');
@@ -380,7 +395,8 @@ function uiGetState() {
 
   lap('leads');
 
-  var liT = uiTable_(UI_TABS.LI), linkedin = [];
+  // The page shows and counts the newest 300 requests only, so the last 400 rows of the tab are enough.
+  var liT = uiTable_(UI_TABS.LI, 400), linkedin = [];
   liT.rows.forEach(function (r, i) { if (uiStr_(r[liT.col.name])) linkedin.push(uiObj_(liT, i)); });
   linkedin.reverse();
   linkedin = linkedin.slice(0, 300);
@@ -507,11 +523,6 @@ function uiGetState() {
   });
 
   lap('numbers');
-
-  var setT = uiTable_(UI_TABS.SET), settingNotes = {};
-  if (setT.col.notes !== undefined) setT.rows.forEach(function (r) { var k = uiStr_(r[setT.col.key]); if (k) settingNotes[k] = uiStr_(r[setT.col.notes]); });
-
-  lap('setting_notes');
   perf.ms.total = Date.now() - loadFrom;
   perf.rows = { outreach: out.rows.length, leads: leadsT.rows.length, linkedin: liT.rows.length, log: logT.rows.length };
 
