@@ -539,7 +539,7 @@
   // ================================================================ state
   var S = null;
   var ui = {
-    route: 'home', loading: true, error: null, lastLoad: 0, stale: false, pending: false, drawer: null, flash: null, logAll: false,
+    route: 'home', loading: true, error: null, lastLoad: 0, loadMs: 0, stale: false, pending: false, drawer: null, flash: null, logAll: false,
     review: { tab: 'todo', sel: null, q: '', sort: 'score', angle: '', mobile: false, view: 'edit' },
     replies: { sel: null, mobile: false },
     pipe: { q: '', closed: false, view: 'board', needs: false, angle: '', country: '', filters: false, mstage: '', sort: { k: 'next', dir: 1 } },
@@ -562,7 +562,11 @@
     for (var i = 0; i < S.leads.length; i++) if (String(S.leads[i].lead_id) === String(id)) return S.leads[i];
     return null;
   }
+  // Counts every change made to S on this page. A state answer asked for before a change is not applied over it.
+  var changeSeq = 0;
+  function bump(key, by) { if (by && S && S.metrics && typeof S.metrics[key] === 'number') S.metrics[key] += by; }
   function upsert(row, quiet) {
+    changeSeq++;
     var i = -1;
     S.outreach.forEach(function (o, k) { if (String(o.lead_id) === String(row.lead_id)) i = k; });
     if (i >= 0) S.outreach[i] = row; else S.outreach.push(row);
@@ -645,9 +649,13 @@
 
   function load(quiet) {
     if (!quiet && !S) { ui.loading = true; render(); }
+    var seq = changeSeq, from = Date.now();
     return call('uiGetStateJson').then(function (d) {
+      // Something changed here while this was on its way, or a save is still going: this answer may be
+      // older than what is on screen. Ask again once things are quiet.
+      if (S && (saving || seq !== changeSeq)) { softRefresh(ui.stale ? 800 : SOFT_MS); return; }
       var json = typeof d === 'string' ? d : JSON.stringify(d);
-      S = JSON.parse(json); ui.loading = false; ui.error = null; ui.lastLoad = Date.now();
+      S = JSON.parse(json); ui.loading = false; ui.error = null; ui.lastLoad = Date.now(); ui.loadMs = ui.lastLoad - from;
       setStale(false); stash(json);
       render();
     }).catch(function (e) {
@@ -657,8 +665,13 @@
       if (!S) { ui.error = msg(e); render(); } else toast(msg(e), { err: true });
     });
   }
-  var softTimer = null;
-  function softRefresh() { clearTimeout(softTimer); softTimer = setTimeout(function () { load(true); }, 1400); }
+  // After a change the page already shows the result, so the full reload can wait until the clicking stops.
+  // It never runs while a save is on its way.
+  var softTimer = null, SOFT_MS = Number(window.__HM_SOFT_MS__) || 20000;
+  function softRefresh(ms) {
+    clearTimeout(softTimer);
+    softTimer = setTimeout(function () { if (saving || busy) softRefresh(1000); else load(true); }, ms || SOFT_MS);
+  }
 
   function typing() {
     var a = document.activeElement;
@@ -726,7 +739,24 @@
         '<button class="btn quiet small" data-act="help" title="Keyboard shortcuts (?)">Shortcuts</button>' +
         (S.sheetUrl ? '<a class="btn quiet small" href="' + esc(S.sheetUrl) + '" target="_blank" rel="noopener">Sheet ↗</a>' : '') +
       '</div>' +
-      '<div class="who">' + esc(S.me) + '<br>' + (ui.stale ? 'Saved copy from ' : 'Updated ') + esc(rel(new Date(ui.lastLoad).toISOString())) + (ui.stale ? ' · updating…' : '') + '</div>';
+      '<div class="who" data-saving="' + saving + '">' + esc(S.me) + '<br>' + (ui.stale ? 'Saved copy from ' : 'Updated ') + esc(rel(new Date(ui.lastLoad).toISOString())) + (ui.stale ? ' · updating…' : '') +
+        (saving ? '<br>Saving ' + plural(saving, 'change') + '…' : '') +
+        (!ui.stale && ui.loadMs ? '<br>Loaded in ' + secs(ui.loadMs) + (S.perf && S.perf.ms ? ' · server ' + secs(S.perf.ms.total) : '') : '') + '</div>';
+  }
+
+  function secs(ms) { return (Math.round(ms / 100) / 10).toFixed(1) + ' s'; }
+  // Where the last load spent its time, part by part, as the server measured it.
+  function perfCard() {
+    var p = S.perf; if (!p || !p.ms) return '';
+    var names = { access: 'Access check', settings: 'Settings tab', outreach: 'Outreach tab', leads: 'Leads tab', linkedin: 'LinkedIn tab', waitlist: 'Waitlist tab', playbook: 'Playbook tab',
+      dnc: 'Do not contact tab', log: 'Log tab', numbers: 'Numbers and gates', setting_notes: 'Settings tab (notes)', to_text: 'Packing the data' };
+    var sizeOf = { settings: 'settings', outreach: 'outreach', leads: 'leads', linkedin: 'linkedin', waitlist: 'waitlist', playbook: 'playbook', dnc: 'dnc', log: 'log', numbers: 'metrics', setting_notes: 'settingNotes' };
+    var rowsOf = p.rows || {}, kb = p.kb || {}, totalKb = Object.keys(kb).reduce(function (n, k) { return n + kb[k]; }, 0);
+    var rows = Object.keys(names).filter(function (k) { return p.ms[k] !== undefined; }).map(function (k) {
+      return '<tr><td>' + names[k] + '</td><td class="n">' + secs(p.ms[k]) + '</td><td class="n">' + (rowsOf[k] !== undefined ? rowsOf[k] : '') + '</td><td class="n">' + (kb[sizeOf[k]] !== undefined ? kb[sizeOf[k]] + ' KB' : '') + '</td></tr>';
+    }).join('');
+    return '<section class="card" data-perf><div class="card-head"><h2 class="h3">Last load</h2><span class="label">' + (ui.loadMs ? secs(ui.loadMs) + ' in all · ' : '') + 'server ' + secs(p.ms.total) + ' · ' + totalKb + ' KB</span></div>' +
+      '<div class="table-wrap" style="border:0"><table><thead><tr><th>Part</th><th class="n">Time</th><th class="n">Sheet rows read</th><th class="n">Sent to the page</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
   }
 
   function loadingView() {
@@ -1636,6 +1666,7 @@
       groups + dnc +
       '<section class="card"><div class="card-head"><h2 class="h3">Activity log</h2><span class="label">Last ' + S.log.length + '</span></div>' + logList(ui.logAll ? S.log : S.log.slice(0, 15)) +
         (S.log.length > 15 ? '<div><button class="btn quiet small" data-act="log-all">' + (ui.logAll ? 'Show fewer' : 'Show all ' + S.log.length) + '</button></div>' : '') + '</section>' +
+      perfCard() +
       '<section class="card"><div class="card-head"><h2 class="h3">This screen</h2></div><div class="btn-row"><button class="btn quiet" data-act="theme">Theme: ' + themeLabel() + '</button><button class="btn quiet" data-act="help">Keyboard shortcuts</button>' +
       (S.sheetUrl ? '<a class="btn quiet" href="' + esc(S.sheetUrl) + '" target="_blank" rel="noopener">Open the Sheet ↗</a>' : '') + '</div><span class="who">Signed in as ' + esc(S.me) + '</span></section>' +
       '</div>';
@@ -1731,6 +1762,19 @@
     return p.then(function (r) { busy = false; document.body.classList.remove('busy'); if (okText) toast(typeof okText === 'function' ? okText(r) : okText); return r; })
       .catch(function (e) { busy = false; document.body.classList.remove('busy'); toast(msg(e), { err: true }); throw e; });
   }
+  // Frequent clicks do not wait for the server. The screen changes at once and the save runs behind it, one
+  // at a time and in the order clicked (the server takes one change at a time anyway). If a save is refused,
+  // that one change is put back, the reason is shown, and the page reloads shortly after to match the Sheet.
+  var saving = 0, saveChain = Promise.resolve(), rowRev = {};
+  function touch(key) { rowRev[key] = (rowRev[key] || 0) + 1; return rowRev[key]; }
+  function behind(send, done, putBack) {
+    saving++; renderSide();
+    var p = saveChain.then(send);
+    saveChain = p.then(function () {}, function () {});
+    p.then(function (r) { saving--; done(r); renderSide(); softRefresh(); },
+      function (e) { saving--; putBack(e); renderSide(); softRefresh(1500); });
+  }
+  function isSent(l) { return l.sent === true || String(l.sent).toUpperCase() === 'TRUE'; }
   function nextInQueue(id, list) {
     var i = -1;
     list.forEach(function (o, k) { if (o.lead_id === id) i = k; });
@@ -1751,16 +1795,23 @@
   }
   function decide(id, decision, reason) {
     var o = byId(id); if (!o || busy) return;
-    var next = nextInQueue(id, reviewQueue());
-    work(call('uiDecide', id, decision, editsFor(o), reason || '')).then(function (row) {
-      delete ui.drafts[id];
-      ui.review.sel = next; ui.review.view = 'edit';
-      if (!next) ui.review.mobile = false;
-      upsert(row);
-      if (decision === 'approve') toast('Approved ' + row.company + '. It is in Pipeline under Approved until the next send run.', { undo: function () { undo(id, true); }, actions: [{ label: 'View', fn: function () { viewInPipeline(id); } }] });
-      else toast('Skipped ' + row.company + (reason ? ' (' + SKIP[reason].toLowerCase() + ')' : '') + '.', { undo: function () { undo(id, true); } });
-      softRefresh();
-    }).catch(function () {});
+    var next = nextInQueue(id, reviewQueue()), edits = editsFor(o), typed = ui.drafts[id], rev = touch(id), approve = decision === 'approve';
+    var mine = Object.assign({}, o, edits || {}, { decision: approve ? 'approve' : 'skip', stage: approve ? 'approved' : 'skipped', decided_at: new Date().toISOString() });
+    if (!approve) mine.skip_reason = reason || '';
+    delete ui.drafts[id];
+    ui.review.sel = next; ui.review.view = 'edit';
+    if (!next) ui.review.mobile = false;
+    bump('drafts', -1); bump('approved', approve ? 1 : 0);
+    upsert(mine);
+    if (approve) toast('Approved ' + o.company + '. It is in Pipeline under Approved until the next send run.', { undo: function () { undo(id, true); }, actions: [{ label: 'View', fn: function () { viewInPipeline(id); } }] });
+    else toast('Skipped ' + o.company + (reason ? ' (' + SKIP[reason].toLowerCase() + ')' : '') + '.', { undo: function () { undo(id, true); } });
+    behind(function () { return call('uiDecide', id, decision, edits, reason || ''); },
+      function (row) { if (rowRev[id] === rev) upsert(row); },
+      function (e) {
+        bump('drafts', 1); bump('approved', approve ? -1 : 0);
+        if (rowRev[id] === rev) { if (typed) ui.drafts[id] = typed; upsert(o); }
+        toast(o.company + ' was not ' + (approve ? 'approved' : 'skipped') + ': ' + msg(e), { err: true, actions: [{ label: 'Show', fn: function () { ui.review.tab = 'todo'; ui.review.sel = id; ui.review.mobile = true; go('review'); render(true); } }] });
+      });
   }
   function viewInPipeline(id) {
     ui.flash = id; ui.pipe.q = '';
@@ -1770,17 +1821,29 @@
     setTimeout(function () { if (ui.flash === id) ui.flash = null; }, 3000);
   }
   function setLabel(id, label) {
-    if (busy) return;
-    work(call('uiSetLabel', id, label), 'Marked as ' + (LABELS[label] || label) + '.').then(function (row) { upsert(row); softRefresh(); }).catch(function () {});
+    var o = byId(id); if (!o || busy) return;
+    var rev = touch(id);
+    upsert(Object.assign({}, o, { reply_label: label }));
+    toast('Marked as ' + (LABELS[label] || label) + '.');
+    behind(function () { return call('uiSetLabel', id, label); },
+      function (row) { if (rowRev[id] === rev) upsert(row); },
+      function (e) { if (rowRev[id] === rev) upsert(o); toast(o.company + ' was not relabelled: ' + msg(e), { err: true }); });
   }
   function undo(id, select) {
-    work(call('uiUndo', id)).then(function (row) {
-      if (select || ui.route === 'review') { ui.review.sel = id; ui.review.tab = 'todo'; }
-      upsert(row);
-      if (ui.drawer === id) closeDrawer();
-      toast(row.company + ' is back in review.');
-      softRefresh();
-    }).catch(function () {});
+    var o = byId(id); if (!o || busy) return;
+    var rev = touch(id), wasApproved = o.stage === 'approved', sel = ui.review.sel, tab = ui.review.tab;
+    if (select || ui.route === 'review') { ui.review.sel = id; ui.review.tab = 'todo'; }
+    bump('drafts', 1); bump('approved', wasApproved ? -1 : 0);
+    upsert(Object.assign({}, o, { decision: '', stage: 'drafted', decided_at: '', mailbox: '', skip_reason: '' }));
+    if (ui.drawer === id) closeDrawer();
+    toast(o.company + ' is back in review.');
+    behind(function () { return call('uiUndo', id); },
+      function (row) { if (rowRev[id] === rev) upsert(row); },
+      function (e) {
+        bump('drafts', -1); bump('approved', wasApproved ? 1 : 0);
+        if (rowRev[id] === rev) { if (ui.review.sel === id) { ui.review.sel = sel; ui.review.tab = tab; } upsert(o); }
+        toast(o.company + ' could not go back to review: ' + msg(e), { err: true });
+      });
   }
   function saveDraft(id, quietOk) {
     var o = byId(id); if (!o || busy) return;
@@ -1932,11 +1995,15 @@
     'lead-add-toggle': function () { ui.leads.adding = !ui.leads.adding; render(true); if (ui.leads.adding) { var f = $('#nl-company'); if (f) f.focus(); } },
     'lead-status': function (el) {
       var id = el.getAttribute('data-id'), v = el.getAttribute('data-v');
-      work(call('uiSetLeadStatus', id, v)).then(function (row) {
-        S.leads = S.leads.map(function (l) { return l.lead_id === id ? row : l; });
-        render(true); toast(row.company + (v === 'parked' ? ' parked. Claude will leave it alone.' : ' is back in the new list.'));
-        softRefresh();
-      }).catch(function () {});
+      var l = S.leads.filter(function (x) { return x.lead_id === id; })[0];
+      if (!l || busy) return;
+      var key = 'lead:' + id, rev = touch(key), by = (v === 'new' ? 1 : 0) - (l.status === 'new' ? 1 : 0);
+      var put = function (row) { changeSeq++; S.leads = S.leads.map(function (x) { return x.lead_id === id ? row : x; }); };
+      put(Object.assign({}, l, { status: v })); bump('leadsNew', by);
+      render(true); toast(l.company + (v === 'parked' ? ' parked. Claude will leave it alone.' : ' is back in the new list.'));
+      behind(function () { return call('uiSetLeadStatus', id, v); },
+        function (row) { if (rowRev[key] === rev) { put(row); render(); } },
+        function (e) { bump('leadsNew', -by); if (rowRev[key] === rev) put(l); render(true); toast(l.company + ' was not changed: ' + msg(e), { err: true }); });
     },
     'li-filter': function (el) { ui.li.filter = el.getAttribute('data-v'); render(true); },
     'li-take': function (el) {
@@ -2038,7 +2105,15 @@
     else if (k === 'li-flag') {
       var patch = {}; patch[el.getAttribute('data-flag')] = el.checked;
       if (el.getAttribute('data-flag') === 'accepted' && el.checked) patch.sent = true;
-      work(call('uiLinkedIn', Number(el.getAttribute('data-row')), el.getAttribute('data-name'), patch)).then(function (r) { replaceLi(r); render(true); softRefresh(); }).catch(function () { el.checked = !el.checked; });
+      var liRow = Number(el.getAttribute('data-row')), liName = el.getAttribute('data-name');
+      var cur = S.linkedin.filter(function (x) { return x._row === liRow; })[0];
+      if (!cur || busy) { el.checked = !el.checked; return; }
+      var liKey = 'li:' + liRow, liRev = touch(liKey), liMine = Object.assign({}, cur, patch), liBy = (isSent(liMine) ? 0 : 1) - (isSent(cur) ? 0 : 1);
+      changeSeq++; replaceLi(liMine); bump('linkedinToSend', liBy);
+      render(true);
+      behind(function () { return call('uiLinkedIn', liRow, liName, patch); },
+        function (r) { if (rowRev[liKey] === liRev) { changeSeq++; replaceLi(r); render(); } },
+        function (e) { bump('linkedinToSend', -liBy); if (rowRev[liKey] === liRev) { changeSeq++; replaceLi(cur); } render(true); toast(liName + ' was not saved: ' + msg(e), { err: true }); });
     } else if (k === 'li-founder') {
       work(call('uiLinkedIn', Number(el.getAttribute('data-row')), el.getAttribute('data-name'), { founder: el.value }), 'Saved.').then(function (r) { replaceLi(r); }).catch(function () {});
     } else if (k === 'wait-stage' || k === 'wait-notes') {
@@ -2162,7 +2237,7 @@
   }, 30000);
   window.addEventListener('beforeunload', function (e) {
     var dirty = Object.keys(ui.drafts).some(function (id) { var o = byId(id); return o && isDirty(o); });
-    if (dirty) { e.preventDefault(); e.returnValue = ''; }
+    if (dirty || saving) { e.preventDefault(); e.returnValue = ''; }
   });
 
   // ================================================================ start

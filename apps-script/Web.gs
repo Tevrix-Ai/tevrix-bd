@@ -346,10 +346,16 @@ function uiApplyEdits_(t, i, edits) {
 
 /** Everything the console shows, in one call. */
 function uiGetState() {
+  // How long each part took, in milliseconds, so slow loads can be traced to a tab and not guessed at.
+  var perf = { ms: {} }, lapFrom = Date.now(), loadFrom = lapFrom;
+  function lap(k) { var n = Date.now(); perf.ms[k] = n - lapFrom; lapFrom = n; }
   var me = uiGuard_();
+  lap('access');
   var ss = SpreadsheetApp.getActive();
   var settings = uiSettings_();
   var now = new Date(), today = uiDay_(now), d30 = new Date(now.getTime() - 30 * 864e5);
+
+  lap('settings');
 
   var out = uiTable_(UI_TABS.OUT);
   var outreach = [];
@@ -362,6 +368,8 @@ function uiGetState() {
     outreach.push(o);
   });
 
+  lap('outreach');
+
   var leadsT = uiTable_(UI_TABS.LEADS), leads = [];
   var leadFields = leadsT.headers.filter(function (h) { return h && UI_LEAD_SKIP.indexOf(h) === -1; });
   // Newest first, at most 400 rows, and only the columns the page shows, to keep the page quick.
@@ -370,10 +378,14 @@ function uiGetState() {
     leads.push(uiObj_(leadsT, li, leadFields));
   }
 
+  lap('leads');
+
   var liT = uiTable_(UI_TABS.LI), linkedin = [];
   liT.rows.forEach(function (r, i) { if (uiStr_(r[liT.col.name])) linkedin.push(uiObj_(liT, i)); });
   linkedin.reverse();
   linkedin = linkedin.slice(0, 300);
+
+  lap('linkedin');
 
   var waitlist = [];
   var wSheet = ss.getSheetByName(UI_TABS.WAIT);
@@ -383,6 +395,8 @@ function uiGetState() {
     waitlist.reverse();
   }
 
+  lap('waitlist');
+
   var playbook = [];
   var pbSheet = ss.getSheetByName(UI_TABS.PB);
   if (pbSheet) {
@@ -391,9 +405,13 @@ function uiGetState() {
     playbook.reverse();
   }
 
+  lap('playbook');
+
   var dncT = uiTable_(UI_TABS.DNC), dnc = [];
   dncT.rows.forEach(function (r, i) { if (uiStr_(r[dncT.col.value])) dnc.push(uiObj_(dncT, i)); });
   dnc.reverse();
+
+  lap('dnc');
 
   var logT = uiTable_(UI_TABS.LOG, 2000), log = [], demoLog = {}, stageAt = {};
   logT.rows.forEach(function (r, i) {
@@ -408,6 +426,8 @@ function uiGetState() {
   outreach.forEach(function (o) { if (stageAt[o.lead_id]) o.stage_at = stageAt[o.lead_id].toISOString(); });
   log.reverse();
   log = log.slice(0, 80);
+
+  lap('log');
 
   // ---- metrics
   var m = {
@@ -486,11 +506,17 @@ function uiGetState() {
     actions[k] = { label: UI_RUN[k].label, ready: typeof UI_ROOT[UI_RUN[k].fn] === 'function' };
   });
 
+  lap('numbers');
+
   var setT = uiTable_(UI_TABS.SET), settingNotes = {};
   if (setT.col.notes !== undefined) setT.rows.forEach(function (r) { var k = uiStr_(r[setT.col.key]); if (k) settingNotes[k] = uiStr_(r[setT.col.notes]); });
 
+  lap('setting_notes');
+  perf.ms.total = Date.now() - loadFrom;
+  perf.rows = { outreach: out.rows.length, leads: leadsT.rows.length, linkedin: liT.rows.length, log: logT.rows.length };
+
   return {
-    me: me, now: now.toISOString(), today: today, tz: Session.getScriptTimeZone(),
+    perf: perf, me: me, now: now.toISOString(), today: today, tz: Session.getScriptTimeZone(),
     sheetUrl: ss.getUrl(), settings: settings, settingNotes: settingNotes, metrics: m, gates: gates, actions: actions,
     outreach: outreach, leads: leads, linkedin: linkedin, waitlist: waitlist,
     hasWaitlist: !!wSheet, playbook: playbook, hasPlaybook: !!pbSheet, skipReasons: UI_SKIP_REASONS, dnc: dnc.slice(0, 100), dncCount: dnc.length, log: log
@@ -502,7 +528,19 @@ function uiGetState() {
  * nested object, so the page calls this one and parses it.
  */
 function uiGetStateJson() {
-  return JSON.stringify(uiGetState());
+  var state = uiGetState(), from = Date.now(), kb = {}, parts = [];
+  // Each part is turned into text once: that gives its size for the timings and is then reused as it is.
+  Object.keys(state).forEach(function (k) {
+    if (k === 'perf' || state[k] === undefined) return;
+    var text = JSON.stringify(state[k]);
+    kb[k] = Math.round(text.length / 1024);
+    parts.push(JSON.stringify(k) + ':' + text);
+  });
+  state.perf.kb = kb;
+  state.perf.ms.to_text = Date.now() - from;
+  state.perf.ms.total += state.perf.ms.to_text;
+  parts.push('"perf":' + JSON.stringify(state.perf));
+  return '{' + parts.join(',') + '}';
 }
 
 /** One Outreach row with all its text (for rows the state call sends in short form). */

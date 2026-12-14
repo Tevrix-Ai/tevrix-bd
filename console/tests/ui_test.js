@@ -190,9 +190,11 @@ async function noOverflow(page, label) {
   await page.keyboard.press('6');
   await page.waitForSelector('.li-card');
   const before = (await page.$$('.li-card')).length;
-  await page.check('.li-card input[data-flag="sent"]');
-  await wait(page, 900);
-  check((await page.$$('.li-card')).length === before - 1, 'ticking Sent moves it out of To send');
+  await page.click('.li-card input[data-flag="sent"]');
+  check((await page.$$('.li-card')).length === before - 1, 'ticking Sent moves it out of To send at once');
+  await page.waitForSelector('.who[data-saving="0"]');
+  await wait(page, 300);
+  check((await page.$$('.li-card')).length === before - 1, 'and it stays out once the save has landed');
 
   // Waitlist
   await page.keyboard.press('7');
@@ -368,6 +370,107 @@ async function noOverflow(page, label) {
   check(await kp.evaluate(() => localStorage.getItem('hm-state') === null), 'and removed from the browser');
   check(kerr.length === 0, 'saved copy: no page errors' + (kerr.length ? ': ' + kerr.join(' | ') : ''));
   await kctx.close();
+
+  // ---------------- clicks show at once and save behind the screen
+  const octx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await octx.addInitScript(() => { window.__HM_SOFT_MS__ = 3000; });
+  const op = await octx.newPage();
+  const oerr = [];
+  op.on('pageerror', (e) => oerr.push(e.message));
+  await op.goto(file);
+  await op.waitForSelector('.need .v');
+  check(/Loaded in \d+\.\d s · server \d+\.\d s/.test(await op.textContent('.who')), 'the sidebar says how long the load took');
+  await op.evaluate(() => {
+    window.__loads = 0;
+    const real = window.uiGetStateJson;
+    window.uiGetStateJson = function () { window.__loads++; return real.apply(null, arguments); };
+  });
+  const saved = () => op.waitForSelector('.who[data-saving="0"]');
+  const stageOf = (company) => op.evaluate((c) => { const o = JSON.parse(uiGetStateJson()).outreach.find((x) => x.company === c); return o && o.stage; }, company);
+  await op.keyboard.press('2');
+  await op.waitForSelector('.q-item.on');
+  const queue0 = (await op.$$('.q-item')).length;
+  const co1 = await op.textContent('.detail h2');
+  await op.keyboard.press('a');
+  // No waiting here: the server stand-in answers after 180 ms at the earliest.
+  const right = await op.evaluate(() => ({ h2: document.querySelector('.detail h2').textContent, toast: document.querySelector('.toast').textContent, saving: document.querySelector('.who').getAttribute('data-saving'), n: document.querySelectorAll('.q-item').length }));
+  check(right.h2 !== co1 && right.toast.includes('Approved ' + co1) && right.n === queue0 - 1, 'approve shows at once, before the server answers (' + co1 + ' → ' + right.h2 + ')');
+  check(right.saving === '1', 'and the sidebar counts the save in progress');
+  await saved();
+  check(await stageOf(co1) === 'approved', 'the approval is saved');
+  check(!(await op.textContent('.who')).includes('Saving'), 'the saving note goes away');
+  await wait(op, 1800);
+  check(await op.evaluate(() => window.__loads) === 1, 'no full reload straight after a click');   // the one call is stageOf above
+  await wait(op, 2200);
+  check(await op.evaluate(() => window.__loads) === 2, 'the full reload comes once the clicking has stopped');
+
+  // two skips in a row without waiting for the first to save: both land (any draft can be skipped)
+  const names = [];
+  for (let i = 0; i < 2; i++) {
+    names.push(await op.textContent('.detail h2'));
+    await op.keyboard.press('s');
+    await op.click('[data-act="skip-reason"][data-r=""]');
+  }
+  check(new Set(names).size === 2, 'two different drafts skipped back to back (' + names.join(', ') + ')');
+  check(Number(await op.getAttribute('.who', 'data-saving')) === 2, 'their saves queue up behind the screen');
+  await saved();
+  const stages = [];
+  for (const n of names) stages.push(await stageOf(n));
+  check(stages.every((x) => x === 'skipped'), 'both are saved (' + stages.join(', ') + ')');
+
+  // undo at once
+  await op.click('[data-act="review-tab"][data-v="approved"]');
+  await op.waitForSelector('.q-item.on');
+  const back = await op.textContent('.detail h2');
+  await op.click('.actionbar [data-act="undo"]');
+  check((await op.textContent('.toast')).includes(back + ' is back in review'), 'undo shows at once');
+  await saved();
+  check(await stageOf(back) === 'drafted', 'and is saved');
+
+  // a save the server refuses: the draft comes back with what was typed, and the reason is shown
+  await op.click('[data-act="review-tab"][data-v="todo"]');
+  await op.waitForSelector('.q-item.on');
+  const co2 = await op.textContent('.detail h2');
+  const queue1 = (await op.$$('.q-item')).length;
+  await op.fill('#f-subject', 'Typed before the refusal');
+  await op.click('body', { position: { x: 5, y: 880 } });
+  await op.evaluate(() => { window.__realDecide = window.uiDecide; window.uiDecide = function () { throw new Error('The address is not proven.'); }; });
+  await op.keyboard.press('a');
+  check((await op.$$('.q-item')).length === queue1 - 1, 'the refused approve also shows at once');
+  await op.waitForSelector('.toast.err');
+  const refusal = await op.textContent('.toast');
+  check(refusal.includes(co2 + ' was not approved') && refusal.includes('The address is not proven'), 'the refusal names the draft and the reason');
+  check((await op.$$('.q-item')).length === queue1, 'the draft is back in the queue');
+  await op.click('.toast button:has-text("Show")');
+  await op.waitForSelector('.q-item.on');
+  check((await op.textContent('.detail h2')) === co2 && (await op.inputValue('#f-subject')) === 'Typed before the refusal', 'Show opens it with the typed subject still there');
+  check(await stageOf(co2) === 'drafted', 'nothing was saved for it');
+  await op.evaluate(() => { window.uiDecide = window.__realDecide; });
+  await saved();
+
+  // a reload that was asked for before a click must not put the old picture back
+  await op.click('[data-act="refresh"]');
+  const co3 = await op.textContent('.detail h2');
+  await op.keyboard.press('a');
+  await saved();
+  await wait(op, 700);
+  check((await op.textContent('.detail h2')) !== co3 && await stageOf(co3) === 'approved', 'a reload in flight does not undo a click on screen');
+
+  // leads: park at once
+  await op.keyboard.press('5');
+  await op.waitForSelector('[data-act="lead-status"]');
+  const leads0 = (await op.$$('[data-act="lead-status"]')).length;
+  await op.click('[data-act="lead-status"]');
+  check((await op.$$('[data-act="lead-status"]')).length === leads0 - 1 && (await op.textContent('.toast')).includes('parked'), 'parking a lead shows at once');
+  await saved();
+
+  // Controls: where the last load spent its time
+  await op.keyboard.press('9');
+  await op.waitForSelector('[data-perf]');
+  const perfText = await op.textContent('[data-perf]');
+  check(/Leads tab/.test(perfText) && /Outreach tab/.test(perfText) && /KB/.test(perfText) && (await op.$$('[data-perf] tbody tr')).length >= 10, 'Controls shows the load time part by part');
+  check(oerr.length === 0, 'instant clicks: no page errors' + (oerr.length ? ': ' + oerr.join(' | ') : ''));
+  await octx.close();
 
   // ---------------- an empty Sheet, the way the real one starts
   const ectx = await browser.newContext({ viewport: { width: 1280, height: 800 } });

@@ -379,8 +379,18 @@ test('state as one JSON text: the same state the object call gives', () => {
   assert.strictEqual(typeof text, 'string');
   const a = JSON.parse(text), b = plain(c.uiGetState());
   assert.ok(!hasDate(a));
-  delete a.now; delete b.now;
+  const perf = a.perf;
+  delete a.now; delete b.now; delete a.perf; delete b.perf;
   assert.deepStrictEqual(a, b);
+  // The timings that come with it: one figure for every tab read, sizes for every part, and they add up.
+  ['access', 'settings', 'outreach', 'leads', 'linkedin', 'waitlist', 'playbook', 'dnc', 'log', 'numbers', 'setting_notes', 'to_text', 'total']
+    .forEach((k) => assert.ok(Number.isFinite(perf.ms[k]) && perf.ms[k] >= 0, 'time for ' + k));
+  const parts = Object.keys(perf.ms).filter((k) => k !== 'total').reduce((n, k) => n + perf.ms[k], 0);
+  assert.ok(perf.ms.total >= parts, 'the total covers every part');
+  ['outreach', 'leads', 'linkedin', 'log', 'metrics', 'settings'].forEach((k) => assert.ok(Number.isFinite(perf.kb[k]), 'size of ' + k));
+  assert.ok(perf.kb.outreach + perf.kb.leads > 0);
+  assert.strictEqual(perf.rows.leads, sheet(c, 'Leads').data.length - 1);
+  assert.ok(!('perf' in perf.kb));
   assert.ok(a.outreach.length && a.leads.length && a.log.length && a.metrics.funnel.length === 8);
   assert.throws(() => boot({ user: 'stranger@other.example' }).uiGetStateJson(), /No access/);
 });
