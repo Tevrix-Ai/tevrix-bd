@@ -14,7 +14,10 @@
   var READS = { uiGetState: 1, uiGetStateJson: 1, uiGetRow: 1 };
   var HINTS_KEY = 'hm-read-hints';
   var gas = __gasLib.createGas();
-  var web = __makeWeb(gas.globals, {});
+  // Stands in for the script's global object. Web.gs looks here for the functions behind the Run buttons to
+  // decide whether they are "installed"; they are never called in the page (a Run button goes to the Worker).
+  var root = {}, RUN_FUNCTIONS = ['dispatchIntake', 'sendNow', 'checkNow', 'sendTestEmail'];
+  var web = __makeWeb(gas.globals, root);
   var lastTabs = null; // the tabs of the last full load, to tell the Worker which row an action is about
 
   function savedHints() { try { return JSON.parse(localStorage.getItem(HINTS_KEY) || '{}') || {}; } catch (e) { return {}; } }
@@ -48,6 +51,7 @@
       var made, out;
       try {
         made = contextOf(data);
+        RUN_FUNCTIONS.forEach(function (f) { if (data.meta.readOnly) delete root[f]; else root[f] = function () {}; });
         out = gas.run(made.ctx, function () { return web[name].apply(null, args); });
       } catch (e) {
         if (hinted && (e instanceof __assemble.StaleHints || __assemble.isNotRead(e))) { saveHints({}); return read(name, args, query, false); }
@@ -89,8 +93,40 @@
     });
   }
 
+  /**
+   * After a Run button: the step runs in Apps Script within a minute, and logs run_done with the request's id.
+   * Looks at the newest Log rows every few seconds until that row is there, then answers as Apps Script would.
+   */
+  var RUN_POLL_MS = Number(window.__HM_RUN_POLL_MS__) || 5000, RUN_WAIT_MS = Number(window.__HM_RUN_WAIT_MS__) || 150000;
+  function waitForRun(req) {
+    var log = lastTabs && lastTabs.Log, query = { only: 'log' }, started = Date.now();
+    if (log) { query.logFrom = Math.max(2, log.firstRow + log.rows.length - 4); query.logWidth = log.header.length; }
+    return new Promise(function (resolve, reject) {
+      function look() {
+        fetchData(query).then(function (data) {
+          var t = __assemble.tabsFromData(data.meta, data.body).Log, h = t.header.map(function (x) { return String(x).trim(); });
+          var a = h.indexOf('action'), id = h.indexOf('lead_id'), d = h.indexOf('detail');
+          for (var i = t.rows.length - 1; i >= 0; i--) {
+            var r = t.rows[i];
+            if (String(r[id]) !== req.id || String(r[a]) === 'run_request') continue;
+            if (String(r[a]) === 'run_done') return resolve({ ok: true, message: String(r[d] || req.label + ': done.') });
+            return reject(new Error(String(r[d] || req.label + ' did not run.')));
+          }
+          again();
+        }, again);
+      }
+      function again() {
+        if (Date.now() - started < RUN_WAIT_MS) { setTimeout(look, RUN_POLL_MS); return; }
+        resolve({ ok: true, message: req.label + ' was asked for, but there is no result yet. Look at the activity log in a minute. ' +
+          'If nothing appears, the one-minute timer is missing: in the Sheet, use Tevrix BD > Install triggers.' });
+      }
+      setTimeout(look, RUN_POLL_MS);
+    });
+  }
+
   function run(name, args) {
     if (/_$/.test(name) || typeof web[name] !== 'function') return Promise.reject(new Error('Script function not found: ' + name));
+    if (name === 'uiRun') return write(name, args).then(function (r) { return r && r.queued ? waitForRun(r) : r; });
     if (!READS[name]) return write(name, args);
     return read(name, args, name === 'uiGetRow' ? { only: 'outreach' } : {}, name !== 'uiGetRow');
   }

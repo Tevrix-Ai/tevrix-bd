@@ -303,11 +303,40 @@ test('switched off, or not from the console: nothing is run and nothing is writt
     const x = await s.call(fn, []);
     assert.strictEqual(x.status, 400, fn);
   }
-  const run = await s.call('uiRun', ['send']);
-  assert.strictEqual(run.status, 403);
-  assert.match(run.body.error, /Run buttons/);
   assert.strictEqual(s.google.state.written.length, 0, 'none of that wrote anything');
   assert.strictEqual(s.google.state.scope, 'https://www.googleapis.com/auth/spreadsheets');
+});
+
+test('Run buttons: a request goes into the Log for the one-minute timer in Code.gs', async () => {
+  const s = setup(), before = s.api.Log.length;
+  const r = await s.call('uiRun', ['send']);
+  assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+  const res = r.body.result;
+  assert.ok(res.ok && res.queued && /^R-[a-z0-9]+-[0-9a-f]{8}$/.test(res.id), JSON.stringify(res));
+  assert.strictEqual(res.label, 'Send due emails');
+  assert.strictEqual(s.api.Log.length, before + 1);
+  const row = s.api.Log[before];
+  assert.deepStrictEqual(row.slice(1), [USER, 'run_request', res.id, 'send']);
+  assert.ok(typeof row[0] === 'number' && Math.abs(row[0] - ((NOW + 330 * 60000) / 86400000 + 25569)) < 1e-9, 'the time is a real date, in Sheet time');
+  assert.deepStrictEqual(s.google.state.written, ['Log +1'], 'nothing else is written, and nothing is sent from here');
+  const other = await s.call('uiRun', ['replies']);
+  assert.notStrictEqual(other.body.result.id, res.id);
+  for (const bad of ['everything', 'constructor', '__proto__', '']) {
+    const x = await s.call('uiRun', [bad]);
+    assert.strictEqual(x.status, 400, bad);
+  }
+  assert.strictEqual(s.api.Log.length, before + 2);
+  // Off, or no longer on the list: no request is left.
+  const off = setup({ env: { ALLOW_WRITES: 'false' } });
+  assert.strictEqual((await off.call('uiRun', ['send'])).status, 403);
+  assert.strictEqual(off.google.state.written.length, 0);
+  const s2 = setup({ prep: (data) => { data.Settings.data.find((x) => x[0] === 'DASHBOARD_USERS')[1] = USER + ', temp@tevrix.example'; } });
+  assert.strictEqual((await s2.call('uiRun', ['test'], { email: 'temp@tevrix.example' })).status, 200);
+  s2.api.Settings.find((x) => x[0] === 'DASHBOARD_USERS')[1] = USER;
+  const gone = await s2.call('uiRun', ['send'], { email: 'temp@tevrix.example' });
+  assert.strictEqual(gone.status, 400);
+  assert.match(gone.body.error, /No access for temp@tevrix\.example/);
+  assert.deepStrictEqual(s2.google.state.written, ['Log +1']);
 });
 
 test('someone taken off the list is stopped at once, though the Worker remembers the list for five minutes', async () => {

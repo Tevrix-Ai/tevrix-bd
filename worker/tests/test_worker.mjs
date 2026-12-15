@@ -145,6 +145,19 @@ test('data: the browser builds the same state from it as Apps Script would', asy
   assert.strictEqual(s.google.state.calls.filter((c) => /access\/certs/.test(c)).length, 1, 'the Access keys are fetched once');
 });
 
+test('data: waiting for a run reads only the newest Log rows', async () => {
+  const s = setup({ grow });
+  const res = await s.ask('/api/data?only=log&logFrom=2590&logWidth=5');
+  const meta = JSON.parse(decodeURIComponent(res.headers.get('x-console-meta')));
+  assert.deepStrictEqual(meta.parts.map((p) => p.range), ["'Log'!1:1", "'Log'!A2590:E"]);
+  const log = tabsFromData(meta, await res.json()).Log;
+  assert.strictEqual(log.firstRow, 2590);
+  assert.strictEqual(log.rows.length, 12);
+  assert.deepStrictEqual(log.header, ['time', 'mailbox', 'action', 'lead_id', 'detail']);
+  const whole = await s.ask('/api/data?only=log');
+  assert.deepStrictEqual(JSON.parse(decodeURIComponent(whole.headers.get('x-console-meta'))).parts.map((p) => p.range), ["'Log'"]);
+});
+
 test('data: opening one row reads only Settings and Outreach', async () => {
   const s = setup();
   const res = await s.ask('/api/data?only=outreach');

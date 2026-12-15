@@ -66,6 +66,7 @@ If job boards block GitHub's runner IPs, JobSpy accepts `proxies`; the fallbacks
 python -m pytest -q
 node tests/js/test_bounces.js
 node tests/js/test_email_format.js
+node tests/js/test_run_requests.js
 cd console && node tests/test_server.js
 cd worker && node tests/test_gas.mjs && node tests/test_worker.mjs && node tests/test_calls.mjs
 ```

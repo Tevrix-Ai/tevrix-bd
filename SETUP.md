@@ -113,3 +113,9 @@ Google's menus change, so the names below may differ slightly.
 6. **Who gets in.** In the Sheet's Settings tab, list every address that should open the console in
    `DASHBOARD_USERS`, separated by commas. On Cloudflare this list is the only way in: being an editor of the
    Sheet is not enough, as it is for the Apps Script console.
+7. **The Run buttons.** They work through a one-minute timer in the Apps Script (`runRequestTick`). Once the
+   version of `Code.gs` that has it is live, open the Sheet as the BD account and use **Tevrix BD → Install
+   triggers** once more. It replaces the existing timers and adds the new one. The timer runs about 1,440
+   times a day and each run takes a second or two, well inside a Workspace account's daily limit for timers.
+8. **Switching the buttons on.** The console is deployed read-only. After it has been checked against a copy
+   of the Sheet, set `ALLOW_WRITES = "true"` in `worker/wrangler.toml` and deploy again.

@@ -5,6 +5,8 @@
  *   GET  /api/data    the Sheet's tabs, passed straight on from the Google Sheets API
  *   POST /api/call    one console action that writes (approve, skip, edit and so on): runs the Web.gs
  *                     function here and sends the changed cells to the Sheet. Off unless ALLOW_WRITES is "true".
+ *                     A Run button (uiRun) cannot run here: it leaves a request in the Log, which a
+ *                     one-minute timer in Code.gs picks up (runRequestTick).
  *
  * Every request is checked twice: Cloudflare Access must have signed it (src/access.js), and the
  * person's address must be in DASHBOARD_USERS in the Sheet's Settings tab.
@@ -28,7 +30,7 @@ import { makeWeb } from '../dist/web.js';
 import SCHEMA from '../dist/schema.js';
 import { parseServiceAccount, googleToken, batchGetRaw, batchGet, batchUpdate, appendRows, getValues, tabNames, explain, GoogleError, SCOPE_READ, SCOPE_WRITE } from './sheets.js';
 import { planData, hasHints, TABS, OPTIONAL_TABS } from './plan.js';
-import { createGas, makeContext, writesToApi, NotRead } from './gas.js';
+import { createGas, makeContext, writesToApi, dateToCellText, NotRead } from './gas.js';
 import { NEEDS, APPEND_ONLY, readFor } from './needs.js';
 
 // Web.gs, ready to run. Its "who is allowed" list is not kept between calls here: each call reads Settings afresh.
@@ -70,8 +72,8 @@ async function whoIs(request, env) {
 }
 
 /** DASHBOARD_USERS from the Settings tab, kept for five minutes. A new name is looked up again at once. */
-async function allowedList(env, token, email) {
-  const fresh = allowed && allowed.sheet === env.SHEET_ID && Date.now() - allowed.at < ALLOWED_MAX_AGE;
+async function allowedList(env, token, email, now) {
+  const fresh = !now && allowed && allowed.sheet === env.SHEET_ID && Date.now() - allowed.at < ALLOWED_MAX_AGE;
   if (fresh && (allowed.list.indexOf(email) !== -1 || Date.now() - allowed.at < 30e3)) return allowed.list;
   const rows = await getValues(token, env.SHEET_ID, "'Settings'!A:B");
   const head = (rows[0] || []).map((h) => String(h).trim()), k = head.indexOf('key'), v = head.indexOf('value');
@@ -177,7 +179,7 @@ async function call(request, env, me, token, sa) {
   try { body = JSON.parse(text); } catch (e) { body = null; }
   const fn = body && body.fn, args = body && body.args;
   if (typeof fn !== 'string' || !Array.isArray(args)) return json(400, { error: 'The console sent a request it should not have.' });
-  if (fn === 'uiRun') return json(403, { error: 'The Run buttons are not switched on in this console yet. Use the main console for now.' });
+  if (fn === 'uiRun') return queueRun(env, me, token, args);
   if (!Object.prototype.hasOwnProperty.call(NEEDS, fn) || typeof web[fn] !== 'function') return json(400, { error: 'Script function not found: ' + fn });
 
   const headers = headersSeen[env.SHEET_ID] || (headersSeen[env.SHEET_ID] = Object.assign({}, SCHEMA));
@@ -211,6 +213,23 @@ async function call(request, env, me, token, sa) {
   }
   await save(done.ctx, token, env);
   return new Response('{"result":' + done.out + '}', { status: 200, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8' }, SECURITY) });
+}
+
+/**
+ * A Run button. The steps live in Code.gs, which only Apps Script can run, so the Worker adds a request to the
+ * Log (Google appends it, so two requests cannot collide). runRequestTick in Code.gs runs it within a minute
+ * and logs run_done with the same id; the page waits for that row.
+ */
+async function queueRun(env, me, token, args) {
+  const key = String(args[0]), spec = Object.prototype.hasOwnProperty.call(web.UI_RUN, key) ? web.UI_RUN[key] : null;
+  if (!spec) return json(400, { error: 'Unknown action "' + key + '".' });
+  // Starting an email run is checked against the Settings tab as it is now, not as it was five minutes ago.
+  if ((await allowedList(env, token, me, true)).indexOf(me) === -1) return json(400, { error: 'No access for ' + me + '. Ask a founder to add you to DASHBOARD_USERS in Settings.' });
+  const rand = crypto.getRandomValues(new Uint8Array(4));
+  const id = 'R-' + Date.now().toString(36) + '-' + Array.from(rand, (b) => ('0' + b.toString(16)).slice(-2)).join('');
+  const cells = { time: dateToCellText(new Date(), 330), mailbox: me, action: 'run_request', lead_id: id, detail: key };
+  await appendRows(token, env.SHEET_ID, "'Log'!A1", [SCHEMA.Log.map((h) => (h in cells ? cells[h] : ''))]);
+  return json(200, { result: { ok: true, queued: true, id, label: spec.label, message: spec.label + ' is queued. It starts within a minute.' } });
 }
 
 async function save(ctx, token, env) {

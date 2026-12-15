@@ -31,6 +31,20 @@ const env = {
   ALLOW_WRITES: process.argv.includes('--read-only') ? '' : 'true', BD_ACCOUNT: 'bd@tevrix.example'
 };
 
+// Stands in for the one-minute timer in Code.gs (runRequestTick): answers each Run request in the pretend Log
+// after a few seconds, with the kind of message the real steps give. Nothing is sent anywhere.
+const SAID = { send: 'Sent 2 first emails, 1 follow-up to the test inbox.', replies: 'No new replies, bounces or unsubscribes.',
+  intake: 'Lead search started on GitHub. New leads reach the Leads tab in about 40 minutes.', test: 'Test email sent to test-inbox@tevrix.example.' };
+const answered = new Set();
+setInterval(() => {
+  for (const r of api.Log.slice()) {
+    if (r[2] !== 'run_request' || answered.has(r[3])) continue;
+    answered.add(r[3]);
+    api.Log.push([r[0], 'bd@tevrix.example', 'run_done', r[3], SAID[r[4]] || 'Done.']);
+    console.log('pretend timer ran: ' + r[4]);
+  }
+}, 4000);
+
 http.createServer(async (req, res) => {
   try {
     const chunks = [];

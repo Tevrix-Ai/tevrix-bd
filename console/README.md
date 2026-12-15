@@ -62,7 +62,9 @@ The Run buttons call the automation's own functions in `Code.gs`. `sendNow` and 
 | Check replies | `checkNow` |
 | Send a test email | `sendTestEmail` |
 
-If your `Code.gs` uses other names, change them in `UI_RUN` at the top of `Web.gs`. A button whose function is missing says "Not installed" and does nothing. If the function returns `{ message: '...' }`, that text shows in the console; otherwise the console reads the Log rows the run wrote and says what happened (emails sent, replies, bounces, and whether the bounce brake paused sending or held new addresses).
+The console on Cloudflare (`worker/`) cannot call `Code.gs`. There, a Run button adds a `run_request` row to the Log, and `runRequestTick` in `Code.gs`, on a one-minute timer, runs the same function and logs `run_done` with the same message. So a step starts within a minute instead of at once. The timer exists once someone has used **Tevrix BD → Install triggers** in the Sheet after this version of `Code.gs` went live.
+
+If your `Code.gs` uses other names, change them in `UI_RUN` at the top of `Web.gs` and in `RUN_STEPS` in `Code.gs` (a test checks that the two match). A button whose function is missing says "Not installed" and does nothing. If the function returns `{ message: '...' }`, that text shows in the console; otherwise the console reads the Log rows the run wrote and says what happened (emails sent, replies, bounces, and whether the bounce brake paused sending or held new addresses).
 
 ## How it fits with Code.gs
 

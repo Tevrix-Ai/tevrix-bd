@@ -46,7 +46,7 @@ function webModule() {
     codeTables(),
     '    // apps-script/Web.gs:',
     src,
-    '    return { ' + names.join(', ') + ' };',
+    '    return { ' + names.join(', ') + ', UI_RUN: UI_RUN };',
     '  }).call(__root || {});',
     '}',
     ''

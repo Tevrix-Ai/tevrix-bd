@@ -1,6 +1,6 @@
 # The BD console on Cloudflare
 
-A second home for the BD console, on Cloudflare's free plan, so it opens faster than the Apps Script web app. **Status: step 3 of 6.** Reading and every button that changes the Sheet are built and tested on sample data. The Run buttons are not (step 4). It is deployed read-only: the buttons stay switched off (`ALLOW_WRITES = "false"`) until the console has been checked against a copy of the real Sheet.
+A second home for the BD console, on Cloudflare's free plan, so it opens faster than the Apps Script web app. **Status: step 4 of 6.** Reading, every button that changes the Sheet, and the Run buttons are built and tested on sample data. It is deployed read-only: the buttons stay switched off (`ALLOW_WRITES = "false"`) until the console has been checked against a copy of the real Sheet.
 
 Only the console moves. The Sheet stays the single place the data lives, and the sender, the reply checks and the lead intake stay where they are.
 
@@ -16,6 +16,11 @@ a click that changes something:
 browser ──▶ Worker: reads the few columns and the one row the action needs, runs the Web.gs function,
             sends the changed cells to Google, appends the Log row
         ◀── what Web.gs answered (the updated row), or its message ("already approved")
+
+a Run button (find leads, send due emails, check replies, send a test email):
+browser ──▶ Worker: adds a run_request row to the Log
+Apps Script, every minute (runRequestTick in Code.gs): runs the step, logs run_done with what happened
+browser: looks at the newest Log rows every 5 seconds until run_done is there, then shows its message
 ```
 
 - **The same console code.** `apps-script/Web.gs` and `apps-script/Dashboard.html` are used unchanged. `build.mjs` packs them, and `src/gas.js` stands in for the Apps Script services `Web.gs` calls (`SpreadsheetApp`, `Session` and so on).
@@ -74,10 +79,11 @@ Fill `ACCESS_TEAM` and `ACCESS_AUD` in `wrangler.toml` before the deploy. The ke
 - **Who gets in:** only addresses in `DASHBOARD_USERS`. Being an editor of the Sheet is not enough here.
 - **No shared lock.** Apps Script queues console actions behind one lock. Here each action is a quick read, run and write. Two people changing the same row in the same half second can overwrite each other; new Leads and Log rows are appended by Google, so those cannot collide.
 - **Text is entered as if typed** (`USER_ENTERED`), which is the nearest match to Apps Script's `setValue`. This has only been checked against a pretend Google so far.
-- **The Run buttons** answer that they are not switched on here yet.
+- **The Run buttons start within a minute, not at once.** The steps are functions in `Code.gs`, which only Apps Script can run. A request older than 10 minutes is not run. If no answer comes within two and a half minutes, the page says so and points at **Install triggers**.
 
 ## Not done yet
 
 - **A check on a copy of the real Sheet**, before `ALLOW_WRITES` is set to `"true"`: run the same actions in both consoles and compare the cells, dates and tick boxes above all.
-- The Run buttons (step 4), automatic deploys (step 5), and pointing console.tevrixai.com here (step 6).
+- **The one-minute timer is not live.** It arrives when this branch reaches `main` (the Apps Script deploy), and then someone has to use **Tevrix BD → Install triggers** in the Sheet once, as the BD account. Until then a Run button here waits and then says there is no result.
+- Automatic deploys (step 5), and pointing console.tevrixai.com here (step 6).
 - Computing time has been measured on a laptop, not on Cloudflare (`tests/bench_worker.mjs`). After a deploy, check the Worker's CPU time in the Cloudflare dashboard. Adding a lead by hand is the heaviest action: about 4 to 6 ms with 3,450 Leads rows, and it would pass 10 ms near 10,000 rows. `Web.gs` normalises the company name twice for every row in that check; doing it once would halve the cost.

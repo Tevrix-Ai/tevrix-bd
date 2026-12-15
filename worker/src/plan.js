@@ -28,6 +28,7 @@ function int(v, min, max) {
 /**
  * q: what the browser asked for (strings from the address).
  *   only=outreach                       just Settings and Outreach, for opening one row
+ *   only=log                            just the Log (with logFrom, its newest rows), to see how a run went
  *   leadsFrom, leadsCol, leadsWidth     read Leads from this row; before it, only the company column
  *   logFrom, logWidth                   read the Log from this row
  * tabs: the tabs to read. Returns [{ tab, kind, range, ... }], one per range, in order.
@@ -35,7 +36,7 @@ function int(v, min, max) {
 export function planData(q, tabs) {
   q = q || {};
   const parts = [];
-  const use = (q.only === 'outreach' ? ['Settings', 'Outreach'] : tabs || TABS);
+  const use = (q.only === 'outreach' ? ['Settings', 'Outreach'] : q.only === 'log' ? ['Log'] : tabs || TABS);
   const leadsFrom = int(q.leadsFrom, 3, 5e6), leadsCol = int(q.leadsCol, 1, 200), leadsWidth = int(q.leadsWidth, 1, 200);
   const logFrom = int(q.logFrom, 3, 5e6), logWidth = int(q.logWidth, 1, 200);
   use.forEach((tab) => {

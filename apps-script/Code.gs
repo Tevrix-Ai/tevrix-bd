@@ -50,7 +50,7 @@ var NO_AUTO_SEND = ['germany', 'de', 'austria', 'at', 'netherlands', 'nl', 'the 
 
 var ACTIVE_STAGES = ['approved', 'sent_1', 'sent_2', 'sent_3'];
 var WATCH_STAGES = ['sent_1', 'sent_2', 'sent_3', 'finished'];
-var HANDLERS = ['sendTick', 'checkTick', 'dispatchIntake', 'dailySummary', 'cioSync'];
+var HANDLERS = ['sendTick', 'checkTick', 'dispatchIntake', 'dailySummary', 'cioSync', 'runRequestTick'];
 var IST = 'Asia/Kolkata';
 var PROCESSED_LABEL = 'bd-processed';
 // Tevrix AI logo (144x135 JPEG) sent inside each email under the signature when Settings LOGO_URL is blank.
@@ -133,6 +133,8 @@ function installTriggers() {
     ScriptApp.newTrigger('dispatchIntake').timeBased().atHour(1).everyDays(1).inTimezone(IST).create();
     ScriptApp.newTrigger('dailySummary').timeBased().atHour(20).everyDays(1).inTimezone(IST).create();
     ScriptApp.newTrigger('cioSync').timeBased().everyHours(1).create();
+    // The Run buttons of the console on Cloudflare: see runRequestTick.
+    ScriptApp.newTrigger('runRequestTick').timeBased().everyMinutes(1).create();
   }
   getLabel_();
   log_('install_triggers', '', scheduler ? 'sender + scheduler' : 'sender only');
@@ -154,6 +156,66 @@ function togglePause() {
 
 function sendTick() { withLock_(function () { runSends_(false); }); }
 function checkTick() { withLock_(function () { runChecks_(); }); }
+
+// ------------------------------------------------------------------ Run buttons of the console on Cloudflare
+
+// The console on Cloudflare cannot call the functions in this file. Its Run buttons add a row to the Log instead
+// (action run_request, the step in "detail", a request id in "lead_id"). runRequestTick, on a one-minute timer,
+// runs the step and adds a run_done row saying what happened; the console waits for that row.
+// The same steps, by the same names, as UI_RUN in Web.gs.
+var RUN_STEPS = {
+  intake: { fn: 'dispatchIntake', label: 'Find leads' },
+  send: { fn: 'sendNow', label: 'Send due emails' },
+  replies: { fn: 'checkNow', label: 'Check replies' },
+  test: { fn: 'sendTestEmail', label: 'Send a test email' }
+};
+var RUN_REQUEST_MAX_AGE_MIN = 10;
+var RUN_ROOT = this;
+
+function runRequestTick() {
+  var sh = SpreadsheetApp.getActive().getSheetByName(TAB.LOG);
+  if (!sh) return;
+  var props = PropertiesService.getScriptProperties();
+  var last = sh.getLastRow(), seen = Number(props.getProperty('RUN_REQUEST_ROW'));
+  // The first time, or after the Log was cut short: start from here. Nothing asked for before now is run.
+  if (!seen || seen > last) { props.setProperty('RUN_REQUEST_ROW', String(last)); return; }
+  if (last <= seen) return;
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
+  var rows = sh.getRange(seen + 1, 1, last - seen, head.length).getValues();
+  // Moved on before anything runs, so a step that fails or runs long is not started again a minute later.
+  props.setProperty('RUN_REQUEST_ROW', String(last));
+  runRequests_(head, rows, sh);
+}
+
+function runRequests_(head, rows, sh) {
+  var c = { time: head.indexOf('time'), who: head.indexOf('mailbox'), action: head.indexOf('action'), id: head.indexOf('lead_id'), detail: head.indexOf('detail') };
+  if (c.action < 0 || c.detail < 0) return;
+  var done = {};
+  rows.forEach(function (r) {
+    if (String(r[c.action]).trim() !== 'run_request') return;
+    var key = String(r[c.detail]).trim(), id = String(c.id < 0 ? '' : r[c.id]).trim(), who = String(c.who < 0 ? '' : r[c.who]).trim();
+    var step = RUN_STEPS.hasOwnProperty(key) ? RUN_STEPS[key] : null;
+    if (!step || typeof RUN_ROOT[step.fn] !== 'function') { log_('run_error', id, 'Unknown step "' + key + '", asked for by ' + (who || 'someone') + '.'); return; }
+    // An old request is not run: an email run nobody is waiting for any more should not start by surprise.
+    var at = Object.prototype.toString.call(r[c.time]) === '[object Date]' ? r[c.time] : new Date(r[c.time]);
+    var age = (Date.now() - at.getTime()) / 60000;
+    if (!(age >= -2 && age <= RUN_REQUEST_MAX_AGE_MIN)) {
+      log_('run_skipped', id, step.label + ' was asked for too long ago to run now' + (isNaN(age) ? '' : ' (' + Math.round(age) + ' minutes)') + '. Press the button again.');
+      return;
+    }
+    if (done[key]) { log_('run_done', id, done[key]); return; } // asked for twice in the same minute: once is enough
+    var start = sh.getLastRow(), msg;
+    try {
+      var result = RUN_ROOT[step.fn]();
+      msg = (result && result.message) || (typeof uiRunSummary_ === 'function' ? uiRunSummary_(key, sh, start) : '') || (step.label + ': done.');
+    } catch (err) {
+      log_('run_error', id, step.label + ' failed: ' + ((err && err.message) || err));
+      return;
+    }
+    done[key] = msg;
+    log_('run_done', id, msg);
+  });
+}
 
 // ------------------------------------------------------------------ sending
 
