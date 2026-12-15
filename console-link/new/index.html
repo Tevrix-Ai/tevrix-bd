@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tevrix BD Console (new) · Tevrix AI</title>
+<meta name="description" content="Tevrix AI's business development console for HireMinds. Sign in with your tevrixai.com account.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#B85A17">
+<link rel="icon" href="/logo.jpg">
+<link rel="apple-touch-icon" href="/logo.jpg">
+<meta property="og:title" content="Tevrix BD Console">
+<meta property="og:description" content="Tevrix AI · sign in with your tevrixai.com account">
+<meta property="og:image" content="https://console.tevrixai.com/logo.jpg">
+<meta property="og:type" content="website">
+<meta http-equiv="refresh" content="3; url=https://tevrix-bd-console.tevrix-bd-console-worker.workers.dev/">
+<style>
+  :root { --bg: #FFFFFF; --ink: #1F1A17; --muted: #6E655F; --brand: #B85A17; --brand-ink: #FFFFFF; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #14110F; --ink: #F4EEE9; --muted: #A89E96; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         display: grid; place-items: center; padding: 24px 16px; }
+  main { text-align: center; max-width: 360px; width: 100%; }
+  .logo { width: 168px; height: auto; border-radius: 20px; background: #fff; padding: 10px; }
+  h1 { font-size: 24px; letter-spacing: -0.01em; margin: 20px 0 4px; }
+  p { color: var(--muted); margin: 0 0 24px; }
+  a.btn { display: inline-block; background: var(--brand); color: var(--brand-ink); text-decoration: none; font-weight: 600;
+          padding: 12px 22px; border-radius: 10px; }
+  a.btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+  small { display: block; margin-top: 16px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="/logo.jpg" alt="Tevrix AI" width="168" height="158">
+  <h1>Tevrix BD Console</h1>
+  <p style="margin:0 0 6px;font:600 12px/1 ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--brand)">New version · in testing</p>
+  <p>Opening the new console…</p>
+  <a class="btn" id="go" href="https://tevrix-bd-console.tevrix-bd-console-worker.workers.dev/">Open console</a>
+  <small>Sign in with your tevrixai.com account.</small>
+</main>
+<script>setTimeout(function () { location.replace(document.getElementById('go').href); }, 1200);</script>
+</body>
+</html>
