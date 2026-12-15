@@ -39,7 +39,7 @@ country_labels:
   IN: India
 
 search_terms:
-  high_intent:        # one of these alone is enough to keep a company
+  high_intent:        # a recruiter / HR hire: keeps a company with 3+ roles, at least one of them volume
     - talent acquisition
     - recruiter
     - HR manager
