@@ -97,10 +97,19 @@ Google's menus change, so the names below may differ slightly.
 4. **Deploy.** In the `worker` folder: `npx wrangler login`, then
    `npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON` (paste the file's contents when asked), then
    `npx wrangler deploy`. Delete the key file from your computer afterwards.
-5. **Sign-in.** In Zero Trust: *Access → Applications → Add an application → Self-hosted*, for the Worker's
-   address. Add one policy: allow emails ending in `@tevrixai.com`, sign-in by one-time PIN. Copy the
-   application's **AUD tag** into `ACCESS_AUD` in `worker/wrangler.toml`, with the team name in `ACCESS_TEAM`,
-   and deploy again. Until both are filled in, the console refuses everyone.
+5. **Sign-in with Google, not a code by email.** People sign in with their own tevrixai.com Google account and
+   password, the one they already use for Gmail. Nobody makes a new password, and no code is emailed.
+   - In Google Cloud, project `tevrix-bd`: *APIs & Services → Credentials → Create credentials → OAuth client
+     ID → Web application*. Under *Authorised redirect URIs* add
+     `https://<team name>.cloudflareaccess.com/cdn-cgi/access/callback`. Note the client ID and client secret.
+     If asked to set up the consent screen first, choose **Internal**, so only tevrixai.com accounts can use it.
+   - In Zero Trust: *Settings → Authentication → Login methods → Add new → Google*. Paste the client ID and
+     secret there (into Cloudflare's page only, never into a chat or the repo). Use its *Test* button.
+   - In Zero Trust: *Access → Applications → Add an application → Self-hosted*, for the Worker's address. Add
+     one policy: allow emails ending in `@tevrixai.com`. Under login methods tick **Google** only and leave
+     *One-time PIN* off. Set *Session duration* to **1 month**, so people sign in about once a month per device.
+   - Copy the application's **AUD tag** into `ACCESS_AUD` in `worker/wrangler.toml`, with the team name in
+     `ACCESS_TEAM`, and deploy again. Until both are filled in, the console refuses everyone.
 6. **Who gets in.** In the Sheet's Settings tab, list every address that should open the console in
    `DASHBOARD_USERS`, separated by commas. On Cloudflare this list is the only way in: being an editor of the
    Sheet is not enough, as it is for the Apps Script console.

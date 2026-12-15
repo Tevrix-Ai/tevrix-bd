@@ -7,7 +7,7 @@ Only the console moves. The Sheet stays the single place the data lives, and the
 ## How it works
 
 ```
-browser ──▶ Cloudflare Access (sign in with a code sent to your tevrixai.com address)
+browser ──▶ Cloudflare Access (sign in with your tevrixai.com Google account, about once a month)
         ──▶ Worker: checks the sign-in, checks DASHBOARD_USERS, asks Google for the tabs
         ◀── Google's answer, passed on untouched
 browser: runs Web.gs on those tabs and draws Dashboard.html
