@@ -1,6 +1,6 @@
 # The BD console on Cloudflare
 
-A second home for the BD console, on Cloudflare's free plan, so it opens faster than the Apps Script web app. **Status: step 4 of 6.** Reading, every button that changes the Sheet, and the Run buttons are built and tested on sample data. It is deployed read-only: the buttons stay switched off (`ALLOW_WRITES = "false"`) until the console has been checked against a copy of the real Sheet.
+A second home for the BD console, on Cloudflare's free plan, so it opens faster than the Apps Script web app. **Status: step 5 of 6.** Reading, every button that changes the Sheet, the Run buttons and automatic deploys are built and tested on sample data. It is deployed read-only: the buttons stay switched off (`ALLOW_WRITES = "false"`) until the console has been checked against a copy of the real Sheet.
 
 Only the console moves. The Sheet stays the single place the data lives, and the sender, the reply checks and the lead intake stay where they are.
 
@@ -64,7 +64,9 @@ node tests/bench_worker.mjs   # computing time of the Worker as built
 
 ## Deploying
 
-After the setup in SETUP.md. From the `worker` folder:
+**From GitHub:** `.github/workflows/deploy-worker.yml` deploys on every push to `main` that touches `worker/`, `apps-script/Web.gs`, `apps-script/Dashboard.html`, `apps-script/Code.gs` or the schema. It runs the tests first, and afterwards checks that the console still refuses anyone who is not signed in. It needs the `CLOUDFLARE_API_TOKEN` repo secret (SETUP.md); without it, it only runs the tests.
+
+**By hand**, after the setup in SETUP.md. From the `worker` folder:
 
 ```bash
 npx wrangler login
@@ -85,5 +87,6 @@ Fill `ACCESS_TEAM` and `ACCESS_AUD` in `wrangler.toml` before the deploy. The ke
 
 - **A check on a copy of the real Sheet**, before `ALLOW_WRITES` is set to `"true"`: run the same actions in both consoles and compare the cells, dates and tick boxes above all.
 - **The one-minute timer is not live.** It arrives when this branch reaches `main` (the Apps Script deploy), and then someone has to use **Tevrix BD → Install triggers** in the Sheet once, as the BD account. Until then a Run button here waits and then says there is no result.
-- Automatic deploys (step 5), and pointing console.tevrixai.com here (step 6).
+- **Automatic deploys are not live**: they start once this branch is on `main` and the `CLOUDFLARE_API_TOKEN` secret exists.
+- Pointing console.tevrixai.com here (step 6), after a week of side-by-side use.
 - Computing time has been measured on a laptop, not on Cloudflare (`tests/bench_worker.mjs`). After a deploy, check the Worker's CPU time in the Cloudflare dashboard. Adding a lead by hand is the heaviest action: about 4 to 6 ms with 3,450 Leads rows, and it would pass 10 ms near 10,000 rows. `Web.gs` normalises the company name twice for every row in that check; doing it once would halve the cost.

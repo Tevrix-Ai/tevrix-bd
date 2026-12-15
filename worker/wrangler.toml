@@ -3,6 +3,8 @@ name = "tevrix-bd-console"
 main = "src/index.js"
 compatibility_date = "2026-06-01"
 workers_dev = true
+# The Cloudflare account (Business@tevrixai.com's Account). Not a secret; it tells a deploy from GitHub where to go.
+account_id = "c6ed2b73725b2bdcd971bc58d8633a03"
 
 # Puts Web.gs and Dashboard.html from apps-script/ into dist/ before every deploy.
 [build]

@@ -57,6 +57,7 @@ Every run writes its leads to `out/<kind>-<timestamp>.csv`, uploaded as a workfl
 ## Workflows
 - `intake.yml` and `agencies.yml` are `workflow_dispatch` only: the Apps Script starts them at 01:00 IST (agencies on `AGENCIES_DAY`), because scheduled runs on private Free-plan repos have been unreliable. Intake runs the `jobs` and then the `startups` source (60-minute timeout each); agencies scrapes Google Maps in Docker first (100-minute timeout). Both have a concurrency group and a `dry_run` input, and sign in to Google keylessly with Workload Identity Federation (no key stored anywhere).
 - `deploy-apps-script.yml` runs on every push to `apps-script/` on `main`: tests first, then clasp uploads the project, saves a version and moves the console deployment to it (same link). It needs the `CLASPRC_JSON` secret, see SETUP.md.
+- `deploy-worker.yml` runs on every push to `main` that changes the console on Cloudflare (`worker/`, or the `Web.gs`, `Dashboard.html`, `Code.gs` and schema files it is built from): tests, then a deploy, then a check that the console still refuses anyone who is not signed in. It needs the `CLOUDFLARE_API_TOKEN` secret, see SETUP.md.
 - `tests.yml` runs on every push and pull request.
 
 If job boards block GitHub's runner IPs, JobSpy accepts `proxies`; the fallbacks are Apify's free credit or a small Oracle box. Claude's chat workspace usually cannot reach job boards, so live scraping is tested in Actions.

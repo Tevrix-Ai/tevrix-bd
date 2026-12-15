@@ -119,3 +119,14 @@ Google's menus change, so the names below may differ slightly.
    times a day and each run takes a second or two, well inside a Workspace account's daily limit for timers.
 8. **Switching the buttons on.** The console is deployed read-only. After it has been checked against a copy
    of the Sheet, set `ALLOW_WRITES = "true"` in `worker/wrangler.toml` and deploy again.
+9. **Automatic deploys (GitHub → Cloudflare).** Once this is set up, every change to the console on `main`
+   goes live on Cloudflare by itself: the `deploy worker` workflow runs the tests, deploys, and then checks
+   that the console still turns away anyone who is not signed in. Do this once:
+   - Cloudflare dashboard → *My Profile → API Tokens → Create Token* → the **Edit Cloudflare Workers**
+     template → limit it to the Business@tevrixai.com account → *Create Token*. Copy the token.
+   - GitHub → the tevrix-bd repo → *Settings → Secrets and variables → Actions → New repository secret*:
+     name `CLOUDFLARE_API_TOKEN`, value = the token. Never paste it into a chat or a file in the repo: it
+     lets its holder replace the console.
+   - GitHub → *Actions → deploy worker → Run workflow*. When it is green, the console runs the code in the repo.
+   Until the secret exists the workflow runs the tests and stops with a notice. The Google key is not part of
+   this: it stays in Cloudflare, and a deploy keeps it.
