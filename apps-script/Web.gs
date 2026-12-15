@@ -275,7 +275,8 @@ function uiPickMailbox_(t) {
   if (!boxes.length) return String(Session.getEffectiveUser().getEmail()).toLowerCase();
   var load = {};
   boxes.forEach(function (b) { load[b] = 0; });
-  var active = { approved: 1, sent_1: 1, sent_2: 1 };
+  // Same as Code.gs ACTIVE_STAGES, so approving here and in the Sheet balance the mailboxes the same way.
+  var active = { approved: 1, sent_1: 1, sent_2: 1, sent_3: 1 };
   t.rows.forEach(function (r) {
     var m = uiStr_(r[t.col.mailbox]).toLowerCase();
     if (load.hasOwnProperty(m) && active[uiStr_(r[t.col.stage])]) load[m]++;
@@ -984,7 +985,11 @@ function uiRunSummary_(action, sh, start) {
     if (c('bounce')) got.push(many(c('bounce'), 'bounce', 'bounces'));
     if (c('out_of_office')) got.push(many(c('out_of_office'), 'out-of-office', 'out-of-offices'));
     var out = got.length ? got.join(', ') + '.' : 'No new replies, bounces or unsubscribes.';
+    // The bounce brake (Code.gs checkBouncePause_) logs one of these, depending on BOUNCE_ACTION.
     if (c('auto_pause')) out += ' Sending is now paused because of bounces: ' + last.auto_pause + '.';
+    if (c('auto_hold')) out += ' First emails to new addresses are now on hold because of bounces (NEW_EMAILS_HELD); ' +
+      'follow-ups and answers still go: ' + last.auto_hold + '.';
+    if (c('auto_alert')) out += ' Bounces are over the limit (founders alerted, nothing stopped): ' + last.auto_alert + '.';
     if (c('check_error')) out += ' ' + many(c('check_error'), 'thread', 'threads') + ' could not be read: see the Log tab.';
     return out;
   }
