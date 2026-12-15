@@ -1,26 +1,42 @@
 /*
- * The BD console on Cloudflare. Step 2: read-only.
+ * The BD console on Cloudflare.
  *
  *   GET  /            the console page (apps-script/Dashboard.html with the browser side built in)
  *   GET  /api/data    the Sheet's tabs, passed straight on from the Google Sheets API
- *   POST /api/call    refused for now: buttons that write are switched on in step 3
+ *   POST /api/call    one console action that writes (approve, skip, edit and so on): runs the Web.gs
+ *                     function here and sends the changed cells to the Sheet. Off unless ALLOW_WRITES is "true".
  *
  * Every request is checked twice: Cloudflare Access must have signed it (src/access.js), and the
  * person's address must be in DASHBOARD_USERS in the Sheet's Settings tab.
  *
  * The Worker never reads the tabs it passes on. Building the console's state from them happens in
  * the browser, because the free plan allows 10 ms of computing per request and that work needs more.
+ * An action that writes reads only what it needs (src/needs.js), for the same reason.
  *
  * Settings (wrangler.toml [vars], and one secret):
  *   SHEET_ID                      the Google Sheet
  *   ACCESS_TEAM, ACCESS_AUD       the Cloudflare Access team name and this application's AUD tag
  *   GOOGLE_SERVICE_ACCOUNT_JSON   secret: the service account's key file
+ *   ALLOW_WRITES                  "true" switches the buttons on. Anything else: read-only, and Google is
+ *                                 asked for read access only, so nothing can change the Sheet.
+ *   BD_ACCOUNT                    optional: the address the Apps Script console runs as (the BD account)
  *   DEV_USER                      local testing only (.dev.vars): who to be when there is no Access
  */
 import PAGE from '../dist/page.js';
 import { accessEmail, AccessError } from './access.js';
-import { parseServiceAccount, googleToken, batchGetRaw, getValues, tabNames, explain, GoogleError } from './sheets.js';
+import { makeWeb } from '../dist/web.js';
+import SCHEMA from '../dist/schema.js';
+import { parseServiceAccount, googleToken, batchGetRaw, batchGet, batchUpdate, appendRows, getValues, tabNames, explain, GoogleError, SCOPE_READ, SCOPE_WRITE } from './sheets.js';
 import { planData, hasHints, TABS, OPTIONAL_TABS } from './plan.js';
+import { createGas, makeContext, writesToApi, NotRead } from './gas.js';
+import { NEEDS, APPEND_ONLY, readFor } from './needs.js';
+
+// Web.gs, ready to run. Its "who is allowed" list is not kept between calls here: each call reads Settings afresh.
+const gas = createGas({ keepCache: false });
+const web = makeWeb(gas.globals, {});
+const headersSeen = {}; // sheet id -> { tab: its header row as last read }, starting from the schema
+const MAX_CALL_BYTES = 200000;
+const READ_ONLY = 'This console is read-only for now. Make changes in the main console.';
 
 const ALLOWED_MAX_AGE = 5 * 60e3;
 let allowed = null; // { sheet, at, list }
@@ -102,11 +118,12 @@ export async function handle(request, env) {
     return fail(500, 'Not set up', esc(e.message));
   }
 
+  const writes = String(env.ALLOW_WRITES || '').toLowerCase() === 'true';
   let sa, token;
   try {
     if (!env.SHEET_ID) throw new Error('SHEET_ID is missing from the Worker settings.');
     sa = parseServiceAccount(env.GOOGLE_SERVICE_ACCOUNT_JSON);
-    token = await googleToken(sa);
+    token = await googleToken(sa, writes ? SCOPE_WRITE : SCOPE_READ);
     const list = await allowedList(env, token, me);
     if (list.indexOf(me) === -1) {
       return fail(403, 'No access for ' + me, 'This console is open to people listed in <b>DASHBOARD_USERS</b> in the Settings tab of the Tevrix BD Sheet. ' +
@@ -128,7 +145,7 @@ export async function handle(request, env) {
     ['only', 'leadsFrom', 'leadsCol', 'leadsWidth', 'logFrom', 'logWidth'].forEach((k) => { if (url.searchParams.has(k)) query[k] = url.searchParams.get(k); });
     try {
       const { parts, res } = await readTabs(env, token, query);
-      const meta = { user: me, readOnly: true, sheetUrl: 'https://docs.google.com/spreadsheets/d/' + env.SHEET_ID + '/edit', parts };
+      const meta = { user: me, readOnly: !writes, sheetUrl: 'https://docs.google.com/spreadsheets/d/' + env.SHEET_ID + '/edit', parts };
       // Google's answer goes on as it is. What each range holds travels beside it in a header.
       return new Response(res.body, { status: 200, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8', 'x-console-meta': encodeURIComponent(JSON.stringify(meta)) }, SECURITY) });
     } catch (e) {
@@ -138,9 +155,73 @@ export async function handle(request, env) {
   }
 
   if (path === '/api/call') {
-    return json(403, { error: 'This test console is read-only. Make changes in the main console for now.' });
+    if (request.method !== 'POST') return json(405, { error: 'Use POST.' });
+    if (!writes) return json(403, { error: READ_ONLY });
+    // Only this console's own page may ask for a change: a page on another site cannot send this header or this origin.
+    const origin = request.headers.get('origin');
+    if ((origin && origin !== url.origin) || request.headers.get('x-console') !== '1') return json(403, { error: 'This request did not come from the console.' });
+    try { return await call(request, env, me, token, sa); }
+    catch (e) {
+      if (e instanceof GoogleError) return json(502, { error: explain(e, sa) });
+      throw e;
+    }
   }
   return json(404, { error: 'Unknown address.' });
+}
+
+/** One console action: read what it needs, run the Web.gs function, write what it changed. */
+async function call(request, env, me, token, sa) {
+  const text = await request.text();
+  if (text.length > MAX_CALL_BYTES) return json(413, { error: 'That is too much text for one save.' });
+  let body;
+  try { body = JSON.parse(text); } catch (e) { body = null; }
+  const fn = body && body.fn, args = body && body.args;
+  if (typeof fn !== 'string' || !Array.isArray(args)) return json(400, { error: 'The console sent a request it should not have.' });
+  if (fn === 'uiRun') return json(403, { error: 'The Run buttons are not switched on in this console yet. Use the main console for now.' });
+  if (!Object.prototype.hasOwnProperty.call(NEEDS, fn) || typeof web[fn] !== 'function') return json(400, { error: 'Script function not found: ' + fn });
+
+  const headers = headersSeen[env.SHEET_ID] || (headersSeen[env.SHEET_ID] = Object.assign({}, SCHEMA));
+  const read = (ranges, byColumn) => batchGet(token, env.SHEET_ID, ranges, byColumn);
+  const attempt = async (mode) => {
+    const got = await readFor(fn, args, { read, headers, hint: body.hint, mode });
+    const ctx = makeContext({
+      tabs: got.tabs, appendOnly: APPEND_ONLY, user: me, serviceEmail: String(env.BD_ACCOUNT || '').trim().toLowerCase(),
+      url: 'https://docs.google.com/spreadsheets/d/' + env.SHEET_ID + '/edit'
+    });
+    let result;
+    try { result = gas.run(ctx, () => web[fn].apply(null, args)); }
+    catch (e) { if (!(e instanceof NotRead)) e.ctx = ctx; throw e; }
+    return { ctx, out: JSON.stringify(result === undefined ? null : result) };
+  };
+  let done;
+  try {
+    try { done = await attempt('partial'); }
+    catch (e) {
+      // The action looked at something the partial read left out, or a guessed range did not exist: read the tabs whole.
+      if (!(e instanceof NotRead) && !(e instanceof GoogleError && e.status === 400)) throw e;
+      done = await attempt('full');
+    }
+  } catch (e) {
+    if (e instanceof GoogleError) throw e;
+    // What Web.gs says to the person ("already approved", "no email address"): shown in the console as it is.
+    // In Apps Script each cell is saved the moment Web.gs sets it, so what it set before stopping stays saved
+    // (an approve that is refused still keeps the edits made with it). The same here.
+    if (e && e.ctx) await save(e.ctx, token, env);
+    return json(400, { error: String((e && e.message) || e) });
+  }
+  await save(done.ctx, token, env);
+  return new Response('{"result":' + done.out + '}', { status: 200, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8' }, SECURITY) });
+}
+
+async function save(ctx, token, env) {
+  const w = writesToApi(ctx);
+  const isLog = (a) => /^'Log'!/.test(a.range);
+  await batchUpdate(token, env.SHEET_ID, w.data);
+  for (const a of w.appends.filter((x) => !isLog(x))) await appendRows(token, env.SHEET_ID, a.range, a.values);
+  // The change itself is saved by now. A Log line that fails to save does not undo it or fail the click.
+  for (const a of w.appends.filter(isLog)) {
+    try { await appendRows(token, env.SHEET_ID, a.range, a.values); } catch (e) { console.error('Log row not saved: ' + (e && e.message)); }
+  }
 }
 
 export default {
@@ -154,4 +235,4 @@ export default {
   }
 };
 
-export function forgetForTests() { allowed = null; tabsKnown = null; }
+export function forgetForTests() { allowed = null; tabsKnown = null; Object.keys(headersSeen).forEach((k) => delete headersSeen[k]); }

@@ -11,6 +11,10 @@
  * Values are expected as the API gives them with valueRenderOption=UNFORMATTED_VALUE and
  * dateTimeRenderOption=SERIAL_NUMBER: rows cut short after their last filled cell, dates as numbers.
  * Started from console/preview/fakegas.js, which does the same job on sample data.
+ *
+ * A tab can also be read in part ("sparse"): a few columns top to bottom, plus some rows in full.
+ * Reading any other cell of such a tab throws NotRead, so Web.gs can never act on a cell it only
+ * appears to have: the Worker then reads the whole tab and runs the function again.
  */
 
 const DAY_MS = 86400000;
@@ -32,9 +36,44 @@ export function isDateHeader(h) {
 function filled(v) { return v !== '' && v !== null && v !== undefined; }
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
+/** Thrown when Web.gs reads a cell that was left out of a partial read. */
+export class NotRead extends Error {
+  constructor(tab, what) { super(what + ' of "' + tab + '" was not read for this request.'); this.tab = tab; }
+}
+
+/**
+ * What a partly read row is made from: every column answers with NotRead unless the row holds its own
+ * value there. Rows are array-like (numbered cells and a length), which is all Web.gs asks of a row.
+ */
+function sparseProto(tab, width, keys) {
+  const proto = {};
+  for (let j = 0; j < width; j++) {
+    if (keys.indexOf(j) !== -1) continue; // read columns are plain cells on each row
+    Object.defineProperty(proto, j, {
+      get() { throw new NotRead(tab, 'Column ' + (j + 1)); },
+      set(v) { Object.defineProperty(this, j, { value: v, writable: true, enumerable: true, configurable: true }); },
+      enumerable: false, configurable: false
+    });
+  }
+  Object.defineProperty(proto, 'length', { value: width, enumerable: false });
+  Object.defineProperty(proto, 'sparse', { value: true, enumerable: false });
+  return proto;
+}
+/** A row maker for one partly read tab. Thousands of rows are made per request, so this is kept plain and quick. */
+function sparseRows(tab, width, keys, cols) {
+  function Row(i) {
+    for (let k = 0; k < keys.length; k++) { const v = cols[k][i]; this[keys[k]] = v === undefined || v === null ? '' : v; }
+  }
+  Row.prototype = sparseProto(tab, width, keys);
+  return Row;
+}
+
 /**
  * One tab. `header` is row 1; `rows` start at Sheet row `firstRow` (2 for a whole tab, higher when
  * only the tail was read). A tab made with loaded = false can only be appended to.
+ *
+ * A sparse spec is { header, sparse: { keys: [column numbers from 0], cols: [each of those columns as a list
+ * of values, from row 2 down], full: { rowNumber: [cells] } } }.
  */
 class Sheet {
   constructor(ctx, name, spec) {
@@ -42,34 +81,63 @@ class Sheet {
     this.name = name;
     this.loaded = !!spec;
     this.header = spec ? spec.header.slice() : [];
-    this.rows = spec ? spec.rows : [];
     this.firstRow = spec && spec.firstRow ? spec.firstRow : 2;
+    this.sparse = !!(spec && spec.sparse);
+    if (this.sparse) {
+      const sp = spec.sparse, Row = sparseRows(name, this.header.length, sp.keys, sp.cols);
+      let n = 0;
+      sp.cols.forEach((c) => { if (c.length > n) n = c.length; });
+      const rows = new Array(n);
+      for (let i = 0; i < n; i++) rows[i] = new Row(i);
+      // Rows read in full are ordinary arrays, as wide as the header, like the rows of a whole tab after getValues.
+      Object.keys(sp.full || {}).forEach((r) => {
+        const i = Number(r) - 2;
+        if (i < 0) return;
+        const row = (sp.full[r] || []).map((v) => (v === null || v === undefined ? '' : v));
+        while (row.length < this.header.length) row.push('');
+        while (rows.length < i) rows.push(new Row(-1));
+        rows[i] = row;
+      });
+      this.rows = rows;
+      // Rows below what was read may hold data in other columns, so a new row is handed to the Sheets API to place.
+      this.knownLast = rows.length + 1;
+    } else {
+      this.rows = spec ? spec.rows : [];
+    }
     if (spec) this.datesIn_(ctx.offsetMin);
   }
   // Only numbers in date columns are turned into dates. Text dates (the Python intake writes those) stay text.
   datesIn_(offsetMin) {
-    const cols = [];
-    this.header.forEach((h, j) => { if (isDateHeader(h)) cols.push(j); });
-    if (!cols.length) return;
-    for (let i = 0; i < this.rows.length; i++) {
+    const cols = [], head = this.header.map((h) => String(h).trim());
+    head.forEach((h, j) => { if (isDateHeader(h)) cols.push(j); });
+    for (let i = 0; cols.length && i < this.rows.length; i++) {
       const r = this.rows[i];
+      if (r.sparse) continue; // date columns are never among the few columns of a partly read row
       for (let k = 0; k < cols.length; k++) {
         const j = cols[k];
         if (typeof r[j] === 'number') r[j] = serialToDate(r[j], offsetMin);
       }
     }
+    // Settings keeps one date in its value column: when the bounce count was last reset.
+    const key = head.indexOf('key'), value = head.indexOf('value');
+    if (key !== -1 && value !== -1 && !this.sparse) {
+      for (const r of this.rows) {
+        if (typeof r[value] === 'number' && /_(FROM|AT|UNTIL|SINCE)$/.test(String(r[key]))) r[value] = serialToDate(r[value], offsetMin);
+      }
+    }
   }
   need_() {
-    if (!this.loaded) throw new Error('The "' + this.name + '" tab was not read for this request.');
+    if (!this.loaded) throw new NotRead(this.name, 'The tab');
   }
   row_(r) { // Sheet row number -> its array, or undefined
     if (r === 1) return this.header;
-    if (r < this.firstRow) throw new Error('Row ' + r + ' of "' + this.name + '" was not read for this request.');
+    if (r < this.firstRow) throw new NotRead(this.name, 'Row ' + r);
     return this.rows[r - this.firstRow];
   }
   getName() { return this.name; }
   getLastRow() {
     this.need_();
+    if (this.sparse) return this.rows.length ? this.rows.length + 1 : (this.header.some(filled) ? 1 : 0);
     for (let i = this.rows.length - 1; i >= 0; i--) {
       if (this.rows[i] && this.rows[i].some(filled)) return i + this.firstRow;
     }
@@ -79,6 +147,7 @@ class Sheet {
     this.need_();
     let max = 0;
     for (let j = this.header.length - 1; j >= 0; j--) { if (filled(this.header[j])) { max = j + 1; break; } }
+    if (this.sparse) return max; // a partly read tab is as wide as its header row
     for (let i = 0; i < this.rows.length; i++) {
       const r = this.rows[i];
       if (!r || r.length <= max) continue;
@@ -106,6 +175,12 @@ class Range {
   getValues() {
     const sh = this.sheet;
     sh.need_();
+    if (sh.sparse && this.c === 1 && this.nc >= sh.header.length) {
+      // The rows themselves, not copies: copying would read every cell, and most were not read.
+      const rows = new Array(this.nr);
+      for (let i = 0; i < this.nr; i++) rows[i] = this.r + i === 1 ? sh.header.slice() : (sh.rows[this.r + i - 2] || []);
+      return rows;
+    }
     const out = new Array(this.nr), c0 = this.c - 1, nc = this.nc;
     for (let i = 0; i < this.nr; i++) {
       const src = sh.row_(this.r + i) || [], row = new Array(nc);
@@ -126,10 +201,16 @@ class Range {
       const row = sh.row_(r);
       for (let j = 0; j < vals[i].length; j++) {
         const c = this.c - 1 + j, v = vals[i][j];
-        while (row.length < c) row.push('');
+        if (!row.sparse) while (row.length < c) row.push('');
         // Like Sheets: a leading apostrophe only marks the cell as text.
         row[c] = (typeof v === 'string' && v.charAt(0) === "'") ? v.slice(1) : v;
       }
+    }
+    if (sh.sparse && this.r > sh.knownLast) {
+      // A new row on a partly read tab: where the tab really ends is for the Sheets API to say.
+      if (this.c !== 1) throw new NotRead(sh.name, 'The end');
+      sh.ctx.writes.push({ tab: sh.name, append: true, values: vals.map((r) => r.slice()) });
+      return this;
     }
     sh.ctx.writes.push({ tab: sh.name, row: this.r, col: this.c, values: vals.map((r) => r.slice()) });
     return this;
@@ -209,9 +290,11 @@ export function tabFromValues(values, firstRow) {
 }
 
 /** The Apps Script globals, made once. Each call to run() points them at one request. */
-export function createGas() {
+export function createGas(opts) {
   let cur = null;
-  const cache = new Map(); // lives as long as the Worker instance does
+  // Lives as long as the instance does. The Worker turns it off (keepCache: false): there, who may use the
+  // console is read from the Settings tab on every call, so a removed name stops working at once.
+  const cache = new Map(), keepCache = !opts || opts.keepCache !== false;
   function ctx() {
     if (!cur) throw new Error('Web.gs was called outside gas.run().');
     return cur;
@@ -236,7 +319,7 @@ export function createGas() {
         if (hit.until < Date.now()) { cache.delete(k); return null; }
         return hit.value;
       },
-      put(k, v, seconds) { cache.set(k, { value: String(v), until: Date.now() + (seconds || 600) * 1000 }); },
+      put(k, v, seconds) { if (keepCache) cache.set(k, { value: String(v), until: Date.now() + (seconds || 600) * 1000 }); },
       remove(k) { cache.delete(k); }
     }) },
     // One Web.gs call runs start to finish without a pause, so nothing else in this Worker can cut in.

@@ -28,3 +28,4 @@ jobs:
       - run: cd console && node tests/test_server.js
       - run: cd worker && node tests/test_gas.mjs
       - run: cd worker && node tests/test_worker.mjs
+      - run: cd worker && node tests/test_calls.mjs

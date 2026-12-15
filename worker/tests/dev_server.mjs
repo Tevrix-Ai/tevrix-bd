@@ -25,15 +25,22 @@ const api = {};
 Object.keys(data).forEach((n) => { api[n] = toApiValues(data[n].data); });
 const google = makeFakeGoogle(api);
 globalThis.fetch = google.fetch;
-const env = { SHEET_ID: google.sheetId, GOOGLE_SERVICE_ACCOUNT_JSON: google.serviceAccountJson, DEV_USER: USER };
+// Buttons are on here: changes go to the pretend Sheet in this process and are gone when it stops. --read-only turns them off.
+const env = {
+  SHEET_ID: google.sheetId, GOOGLE_SERVICE_ACCOUNT_JSON: google.serviceAccountJson, DEV_USER: USER,
+  ALLOW_WRITES: process.argv.includes('--read-only') ? '' : 'true', BD_ACCOUNT: 'bd@tevrix.example'
+};
 
 http.createServer(async (req, res) => {
   try {
-    const out = await worker.default.fetch(new Request('http://localhost:' + PORT + req.url, { method: req.method, headers: req.headers }), env);
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+    const out = await worker.default.fetch(new Request('http://localhost:' + PORT + req.url, { method: req.method, headers: req.headers, body: hasBody ? Buffer.concat(chunks) : undefined }), env);
     const headers = {};
     out.headers.forEach((v, k) => { headers[k] = v; });
     res.writeHead(out.status, headers);
     res.end(Buffer.from(await out.arrayBuffer()));
     console.log(req.method + ' ' + req.url + ' -> ' + out.status);
   } catch (e) { console.error(e); res.writeHead(500); res.end('dev server error'); }
-}).listen(PORT, () => console.log('Read-only console on sample data: http://localhost:' + PORT));
+}).listen(PORT, () => console.log('Console on sample data: http://localhost:' + PORT));

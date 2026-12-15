@@ -6,8 +6,10 @@
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const API = 'https://sheets.googleapis.com/v4/spreadsheets/';
-// Step 2 only reads. The scope becomes read and write when the buttons are switched on.
+// Read-only unless the Worker is told that the buttons may write (ALLOW_WRITES). With the read-only
+// scope Google itself refuses every change, whatever the code does.
 export const SCOPE_READ = 'https://www.googleapis.com/auth/spreadsheets.readonly';
+export const SCOPE_WRITE = 'https://www.googleapis.com/auth/spreadsheets';
 
 export class GoogleError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -71,11 +73,50 @@ const RENDER = 'valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_
  * Several ranges in one call. Returns Google's response untouched, so the Worker can pass the body
  * straight to the browser without spending computing time on reading it.
  */
-export async function batchGetRaw(token, sheetId, ranges) {
-  const url = API + encodeURIComponent(sheetId) + '/values:batchGet?' + RENDER + ranges.map((r) => '&ranges=' + encodeURIComponent(r)).join('');
+export async function batchGetRaw(token, sheetId, ranges, byColumn) {
+  const url = API + encodeURIComponent(sheetId) + '/values:batchGet?' + RENDER + (byColumn ? '&majorDimension=COLUMNS' : '') +
+    ranges.map((r) => '&ranges=' + encodeURIComponent(r)).join('');
   const res = await fetch(url, { headers: { authorization: 'Bearer ' + token } });
   if (!res.ok) throw new GoogleError(res.status, await errorText(res));
   return res;
+}
+
+/**
+ * Several ranges in one call, read here in the Worker: an array of values, one per range, in order.
+ * byColumn asks for each range column by column. A single column then comes back as one list, which
+ * takes far less computing to read than thousands of one-cell rows.
+ */
+export async function batchGet(token, sheetId, ranges, byColumn) {
+  if (!ranges.length) return [];
+  const res = await batchGetRaw(token, sheetId, ranges, byColumn);
+  return ((await res.json()).valueRanges || []).map((v) => v.values || []);
+}
+
+/**
+ * Writes cells. USER_ENTERED is the nearest match to Apps Script's setValue: a leading apostrophe marks
+ * text, and "2026-12-15 10:00:00" becomes a real date and time.
+ */
+export async function batchUpdate(token, sheetId, data) {
+  if (!data.length) return;
+  const res = await fetch(API + encodeURIComponent(sheetId) + '/values:batchUpdate', {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data })
+  });
+  if (!res.ok) throw new GoogleError(res.status, await errorText(res));
+  await res.arrayBuffer();
+}
+
+/**
+ * Adds rows after the last filled row of a tab, into the blank rows already there (as Apps Script's appendRow and the
+ * Python intake do). Google finds the end itself, so two people adding at once cannot land on the same row.
+ */
+export async function appendRows(token, sheetId, range, values) {
+  const res = await fetch(API + encodeURIComponent(sheetId) + '/values/' + encodeURIComponent(range) + ':append?valueInputOption=USER_ENTERED', {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ values })
+  });
+  if (!res.ok) throw new GoogleError(res.status, await errorText(res));
+  await res.arrayBuffer();
 }
 
 /** One small range, read here in the Worker. */
@@ -94,7 +135,7 @@ export async function tabNames(token, sheetId) {
 
 /** What to tell a person when Google says no. */
 export function explain(e, sa) {
-  if (e.status === 403) return 'Google refused access to the Sheet. Share the Sheet with ' + (sa ? sa.client_email : 'the service account') + ' and try again.';
+  if (e.status === 403) return 'Google refused access to the Sheet. Share the Sheet with ' + (sa ? sa.client_email : 'the service account') + ' as Editor and try again.';
   if (e.status === 404) return 'Google could not find the Sheet. Check SHEET_ID in the Worker settings.';
   if (e.status === 429) return 'Google is limiting requests for a moment. Try again shortly.';
   return 'Could not read the Sheet: ' + e.message;

@@ -38,6 +38,16 @@ export function readRange(sheets, a1, extraRows) {
   return { values: out };
 }
 
+/** The parts of USER_ENTERED the console relies on: an apostrophe marks text, and a date-and-time text becomes a date. */
+export function userEntered(v, offsetMin) {
+  if (typeof v !== 'string') return v;
+  if (v.charAt(0) === "'") return v.slice(1);
+  const m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/.exec(v);
+  if (m) return (Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])) / 86400000 + 25569;
+  return v;
+}
+function cut(row) { const r = row.slice(); while (r.length && !filled(r[r.length - 1])) r.pop(); return r; }
+
 /**
  * sheets: { tabName: rows as the API holds them (dates as serial numbers), header row first }.
  * Returns the pieces a test needs, and `fetch`, to put in place of the real one.
@@ -48,7 +58,7 @@ export function makeFakeGoogle(sheets, opts) {
   const access = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const clientEmail = 'console-test@tevrix-bd.iam.gserviceaccount.example';
   const team = 'https://tevrix-test.cloudflareaccess.com', aud = 'aud-of-the-console-app', kid = 'key-1';
-  const state = { sheets, calls: [], tokens: 0, shared: true, bytes: 0 };
+  const state = { sheets, calls: [], tokens: 0, shared: true, bytes: 0, scopeOf: {}, written: [], reads: 0, failWrites: false };
   const serviceAccountJson = JSON.stringify({ type: 'service_account', client_email: clientEmail, private_key: sa.privateKey.export({ type: 'pkcs8', format: 'pem' }) });
 
   function jwt(claims, key, header) {
@@ -79,6 +89,7 @@ export function makeFakeGoogle(sheets, opts) {
       }
       state.tokens++;
       state.scope = claims.scope;
+      state.scopeOf['token-' + state.tokens] = claims.scope;
       return reply(200, { access_token: 'token-' + state.tokens, expires_in: 3599, token_type: 'Bearer' });
     }
     if (url.origin === team && url.pathname === '/cdn-cgi/access/certs') {
@@ -89,16 +100,58 @@ export function makeFakeGoogle(sheets, opts) {
       const auth = new Headers(init.headers || {}).get('authorization') || '';
       if (!/^Bearer token-\d+$/.test(auth)) return apiError(401, 'Request had invalid authentication credentials.');
       if (!state.shared) return apiError(403, 'The caller does not have permission');
-      const m = /^\/v4\/spreadsheets\/([^/]+)(?:\/(values:batchGet|values\/(.+)))?$/.exec(url.pathname);
+      const m = /^\/v4\/spreadsheets\/([^/]+)(?:\/(values:batchGet|values:batchUpdate|values\/(.+)))?$/.exec(url.pathname);
       if (!m || m[1] !== (opts.sheetId || 'sample-sheet')) return apiError(404, 'Requested entity was not found.');
       if (!m[2]) return reply(200, { sheets: Object.keys(state.sheets).map((title) => ({ properties: { title } })) });
+      if (init.method === 'POST') {
+        if (/readonly/.test(state.scopeOf[auth.slice(7)] || 'readonly')) return apiError(403, 'Request had insufficient authentication scopes.');
+        if (state.failWrites) return apiError(500, 'Internal error encountered.');
+        const body = JSON.parse(String(init.body));
+        if (m[2] === 'values:batchUpdate') {
+          if (body.valueInputOption !== 'USER_ENTERED') return apiError(400, 'The fake only takes USER_ENTERED.');
+          for (const d of body.data) {
+            const q = /^'((?:[^']|'')+)'!([A-Z]+)(\d+)(?::[A-Z]+\d+)?$/.exec(d.range);
+            const tab = q && state.sheets[q[1].replace(/''/g, "'")];
+            if (!tab) return apiError(400, 'Unable to parse range: ' + d.range);
+            const c0 = colNumber(q[2]) - 1, r0 = Number(q[3]) - 1;
+            d.values.forEach((vals, i) => {
+              while (tab.length <= r0 + i) tab.push([]);
+              const row = tab[r0 + i];
+              vals.forEach((v, j) => { while (row.length < c0 + j) row.push(''); row[c0 + j] = userEntered(v); });
+              tab[r0 + i] = cut(row);
+            });
+            state.written.push(d.range);
+          }
+          return reply(200, { totalUpdatedCells: body.data.length });
+        }
+        const ap = /^values\/(.+):append$/.exec(m[2]);
+        if (ap && url.searchParams.get('valueInputOption') === 'USER_ENTERED') {
+          const q = /^'((?:[^']|'')+)'!A1$/.exec(decodeURIComponent(ap[1]));
+          const tab = q && state.sheets[q[1].replace(/''/g, "'")];
+          if (!tab) return apiError(400, 'Unable to parse range: ' + ap[1]);
+          while (tab.length && !tab[tab.length - 1].some(filled)) tab.pop();
+          body.values.forEach((vals) => tab.push(cut(vals.map((v) => userEntered(v)))));
+          state.written.push(q[1] + ' +' + body.values.length);
+          return reply(200, { updates: { updatedRows: body.values.length } });
+        }
+        return apiError(404, 'The fake has no such write.');
+      }
       if (url.searchParams.get('valueRenderOption') !== 'UNFORMATTED_VALUE' || url.searchParams.get('dateTimeRenderOption') !== 'SERIAL_NUMBER') {
         return apiError(400, 'The fake only serves unformatted values with serial dates.');
       }
+      state.reads++;
       const ranges = m[3] ? [decodeURIComponent(m[3])] : url.searchParams.getAll('ranges'), out = [];
       for (const a1 of ranges) {
         const r = readRange(state.sheets, a1, opts.extraRows);
         if (r.error) return apiError(400, r.error);
+        if (url.searchParams.get('majorDimension') === 'COLUMNS') {
+          // Column by column: each column a list, cut after its last filled cell, as the API does.
+          const width = Math.max(0, ...r.values.map((x) => x.length)), cols = [];
+          for (let c = 0; c < width; c++) { const col = r.values.map((x) => (x[c] === undefined ? '' : x[c])); while (col.length && !filled(col[col.length - 1])) col.pop(); cols.push(col); }
+          while (cols.length && !cols[cols.length - 1].length) cols.pop();
+          out.push(cols.length ? { range: a1, majorDimension: 'COLUMNS', values: cols } : { range: a1, majorDimension: 'COLUMNS' });
+          continue;
+        }
         out.push(r.values.length ? { range: a1, majorDimension: 'ROWS', values: r.values } : { range: a1, majorDimension: 'ROWS' });
       }
       const text = JSON.stringify(m[3] ? out[0] : { spreadsheetId: m[1], valueRanges: out });

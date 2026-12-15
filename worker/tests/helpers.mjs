@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildWeb } from '../build.mjs';
+import { buildWeb, codeTables } from '../build.mjs';
 import { createGas, dateToSerial } from '../src/gas.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -26,7 +26,7 @@ export function toApiValues(rows) {
 }
 
 /** The console's own sample Sheet and Web.gs, running on the existing stand-in (console/preview/fakegas.js). */
-export function bootFake(user) {
+export function bootFake(user, opts) {
   const ctx = vm.createContext({ console, Intl, Date, Math, JSON, Object, Array, String, Number, Boolean, Error, RegExp, encodeURIComponent, unescape });
   vm.runInContext(read('console/preview/fakegas.js'), ctx);
   vm.runInContext(read('console/preview/sample.js'), ctx);
@@ -34,6 +34,8 @@ export function bootFake(user) {
     sheets: vm.runInContext('__sample.sheets', ctx), activeUser: user, effectiveUser: 'bd@tevrix.example',
     editors: [user], url: 'https://docs.google.com/spreadsheets/d/preview/edit'
   });
+  // In Apps Script, Web.gs sees the sender's country tables from Code.gs. Tests of actions need them here too.
+  if (opts && opts.codeTables) vm.runInContext(codeTables(), ctx);
   vm.runInContext(read('apps-script/Web.gs'), ctx);
   return ctx;
 }

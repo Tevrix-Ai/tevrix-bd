@@ -1,6 +1,6 @@
 # The BD console on Cloudflare
 
-A second home for the BD console, on Cloudflare's free plan, so it opens faster than the Apps Script web app. **Status: read-only (step 2 of 6).** It shows the live Sheet; buttons that change anything are refused until step 3. It is not deployed yet: the setup in SETUP.md ("The console on Cloudflare") comes first.
+A second home for the BD console, on Cloudflare's free plan, so it opens faster than the Apps Script web app. **Status: step 3 of 6.** Reading and every button that changes the Sheet are built and tested on sample data. The Run buttons are not (step 4). It is deployed read-only: the buttons stay switched off (`ALLOW_WRITES = "false"`) until the console has been checked against a copy of the real Sheet.
 
 Only the console moves. The Sheet stays the single place the data lives, and the sender, the reply checks and the lead intake stay where they are.
 
@@ -11,21 +11,29 @@ browser ──▶ Cloudflare Access (sign in with your tevrixai.com Google accou
         ──▶ Worker: checks the sign-in, checks DASHBOARD_USERS, asks Google for the tabs
         ◀── Google's answer, passed on untouched
 browser: runs Web.gs on those tabs and draws Dashboard.html
+
+a click that changes something:
+browser ──▶ Worker: reads the few columns and the one row the action needs, runs the Web.gs function,
+            sends the changed cells to Google, appends the Log row
+        ◀── what Web.gs answered (the updated row), or its message ("already approved")
 ```
 
 - **The same console code.** `apps-script/Web.gs` and `apps-script/Dashboard.html` are used unchanged. `build.mjs` packs them, and `src/gas.js` stands in for the Apps Script services `Web.gs` calls (`SpreadsheetApp`, `Session` and so on).
 - **The browser builds the screens, not the Worker.** The free plan allows 10 ms of computing per request. Building the console's state from the Sheet takes 11 to 16 ms at today's size and far more later (`tests/bench.mjs`), so the Worker passes Google's answer straight through and the page does that work. The Worker's own share is about 0.2 ms, or 2 ms when it has just started (`tests/bench_worker.mjs`).
 - **Smaller downloads after the first load.** The page remembers where the newest Leads and Log rows start and asks only for those next time (`src/plan.js`, `src/assemble.js`). If that no longer fits the Sheet, whole tabs are read again.
 - **Two locks on the door.** Cloudflare Access signs each request; the Worker checks that signature itself (`src/access.js`) and then checks the address against `DASHBOARD_USERS` in the Settings tab. With no Access settings the Worker refuses everyone.
-- **Read access only, for now.** The Worker asks Google for the read-only scope, so in this step it could not change the Sheet even by mistake.
+- **Read-only unless switched on.** With `ALLOW_WRITES` not `"true"`, the Worker refuses every change and asks Google for the read-only scope, so it could not change the Sheet even by mistake.
+- **A click reads little.** Outreach and Leads grow, and reading a whole tab costs computing in proportion. An action reads a few columns top to bottom and the one row it works on (`src/needs.js`). That list is a cost saving, not a safety rule: if `Web.gs` reaches for a cell that was not read, `src/gas.js` stops it, and the Worker reads the whole tabs and runs the action again.
+- **Same results as Apps Script.** `tests/test_calls.mjs` runs every action two ways from the same sample Sheet, the old stand-in and the Worker, and compares the answer and every cell of every tab, refusals included.
 
 ## Files
 
 | Path | What it does |
 |---|---|
-| `src/index.js` | The Worker: the page, `/api/data`, the access checks |
+| `src/index.js` | The Worker: the page, `/api/data`, `/api/call`, the access checks |
+| `src/needs.js` | What each action that writes has to read, and the reader that checks its guesses |
 | `src/access.js` | Checks the Cloudflare Access sign-in token |
-| `src/sheets.js` | Signs in to Google as the service account and reads the Sheet |
+| `src/sheets.js` | Signs in to Google as the service account; reads and writes the Sheet |
 | `src/plan.js` | Which ranges one load asks Google for |
 | `src/gas.js` | Stand-in for the Apps Script services, on Sheet values |
 | `src/assemble.js` | Browser: turns Google's answer into tabs, works out the next load's hints |
@@ -42,7 +50,9 @@ No accounts or keys are needed for any of these. Needs Node 20 or newer.
 cd worker
 node tests/test_gas.mjs       # Web.gs gives the same answers on the new stand-in as on the old one
 node tests/test_worker.mjs    # the Worker end to end, against a pretend Google and a pretend Access
-node tests/dev_server.mjs     # the console on sample data: http://localhost:8788  (--big for a Sheet the real size)
+node tests/test_calls.mjs     # every action that writes, compared cell by cell with the old stand-in
+node tests/dev_server.mjs     # the console on sample data, buttons on: http://localhost:8788
+                              #   --big: a Sheet the real size.  --read-only: buttons off, as deployed
 node tests/bench.mjs          # computing time if the Worker built the state itself (why it does not)
 node tests/bench_worker.mjs   # computing time of the Worker as built
 ```
@@ -59,8 +69,15 @@ npx wrangler deploy
 
 Fill `ACCESS_TEAM` and `ACCESS_AUD` in `wrangler.toml` before the deploy. The key goes in with `wrangler secret put` only: never in `wrangler.toml`, never in the repo, never in a chat.
 
+## Where it differs from the Apps Script console
+
+- **Who gets in:** only addresses in `DASHBOARD_USERS`. Being an editor of the Sheet is not enough here.
+- **No shared lock.** Apps Script queues console actions behind one lock. Here each action is a quick read, run and write. Two people changing the same row in the same half second can overwrite each other; new Leads and Log rows are appended by Google, so those cannot collide.
+- **Text is entered as if typed** (`USER_ENTERED`), which is the nearest match to Apps Script's `setValue`. This has only been checked against a pretend Google so far.
+- **The Run buttons** answer that they are not switched on here yet.
+
 ## Not done yet
 
-- Buttons that write (step 3). Approve-time country checks use tables from `Code.gs`; the build will need to carry those over.
+- **A check on a copy of the real Sheet**, before `ALLOW_WRITES` is set to `"true"`: run the same actions in both consoles and compare the cells, dates and tick boxes above all.
 - The Run buttons (step 4), automatic deploys (step 5), and pointing console.tevrixai.com here (step 6).
-- Computing time has been measured on a laptop, not on Cloudflare. After the first deploy, check the Worker's CPU time in the Cloudflare dashboard.
+- Computing time has been measured on a laptop, not on Cloudflare (`tests/bench_worker.mjs`). After a deploy, check the Worker's CPU time in the Cloudflare dashboard. Adding a lead by hand is the heaviest action: about 4 to 6 ms with 3,450 Leads rows, and it would pass 10 ms near 10,000 rows. `Web.gs` normalises the company name twice for every row in that check; doing it once would halve the cost.

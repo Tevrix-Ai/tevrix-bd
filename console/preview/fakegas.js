@@ -128,9 +128,10 @@
       computeDigest: function (alg, s) { return sha1Bytes(String(s)); },
       formatDate: function (d, zone, fmt) {
         var parts = {};
-        new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+        new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
           .formatToParts(d).forEach(function (p) { parts[p.type] = p.value; });
-        return fmt.replace('yyyy', parts.year).replace('MM', parts.month).replace('dd', parts.day).replace('HH', parts.hour).replace('mm', parts.minute);
+        var map = { yyyy: parts.year, yy: parts.year.slice(-2), MM: parts.month, dd: parts.day, HH: parts.hour, mm: parts.minute, ss: parts.second };
+        return fmt.replace(/yyyy|yy|MM|dd|HH|mm|ss/g, function (k) { return map[k]; });
       }
     };
     function Out(content) { this.content = content; this.title = ''; }

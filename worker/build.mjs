@@ -9,6 +9,7 @@
  * dist/page.html the console page: apps-script/Dashboard.html, unchanged, with the browser side
  *                (src/gas.js, src/assemble.js, Web.gs, src/client.js) in front of it.
  * dist/page.js   the same page as a module, which is what src/index.js imports.
+ * dist/schema.js schema/headers.json as a module.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,6 +18,18 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (p) => fs.readFileSync(path.join(here, p), 'utf8');
 const GLOBALS = ['SpreadsheetApp', 'Session', 'CacheService', 'LockService', 'Utilities', 'HtmlService'];
+// Tables Web.gs borrows from Code.gs when both sit in one Apps Script project: the countries the sender
+// knows, will not send to, or needs a postal address for. Without them an approve would skip those checks.
+const CODE_TABLES = ['COUNTRY_TZ', 'US_COUNTRIES', 'NO_AUTO_SEND'];
+
+export function codeTables() {
+  const code = read('../apps-script/Code.gs');
+  return CODE_TABLES.map((name) => {
+    const m = new RegExp('^var ' + name + ' = [\\s\\S]*?;[ \\t]*$', 'm').exec(code);
+    if (!m) throw new Error('Code.gs no longer has "var ' + name + ' = ...": the approve checks in Web.gs need it.');
+    return m[0];
+  }).join('\n');
+}
 
 function webModule() {
   const src = read('../apps-script/Web.gs');
@@ -29,6 +42,9 @@ function webModule() {
     'export function makeWeb(__g, __root) {',
     '  return (function () {',
     '    var ' + GLOBALS.map((g) => g + ' = __g.' + g).join(', ') + ';',
+    '    // From apps-script/Code.gs:',
+    codeTables(),
+    '    // apps-script/Web.gs:',
     src,
     '    return { ' + names.join(', ') + ' };',
     '  }).call(__root || {});',
@@ -54,6 +70,9 @@ export function buildAll() {
   fs.mkdirSync(dist, { recursive: true });
   const web = webModule();
   fs.writeFileSync(path.join(dist, 'web.js'), web.text);
+  // The Sheet's column names, so the Worker can ask for single columns before it has read a header row.
+  fs.writeFileSync(path.join(dist, 'schema.js'), '// Built from schema/headers.json by worker/build.mjs. Do not edit.\nexport default ' +
+    JSON.stringify(JSON.parse(read('../schema/headers.json'))) + ';\n');
 
   const page = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' +
