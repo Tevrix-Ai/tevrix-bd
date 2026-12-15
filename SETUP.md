@@ -77,3 +77,30 @@ If the workflow later fails with an authorisation error, the login has expired o
 If your Workspace admin blocks third-party apps, allow "clasp" (Google's Apps Script command-line tool) in
 *Admin → Security → API controls* first. Keep the repo private and only let founders merge to `main`, because
 anything merged there goes live.
+
+## The console on Cloudflare (optional, in testing)
+
+A faster copy of the BD console runs on Cloudflare's free plan (see `worker/README.md`). It is read-only for now
+and does not replace the Apps Script console yet. These are the steps only a person can do. Cloudflare's and
+Google's menus change, so the names below may differ slightly.
+
+1. **Cloudflare account.** Sign up at https://dash.cloudflare.com (free plan). Open *Zero Trust* once and pick
+   the free plan and a team name. Note the team name: it goes in `ACCESS_TEAM`. Cloudflare may ask for a card
+   here even though the plan is free.
+2. **A service account for the console.** In Google Cloud, project `tevrix-bd`: *IAM & Admin → Service
+   Accounts → Create*. Call it `bd-console`. Give it no project roles. Then share the Sheet *Tevrix BD —
+   Outreach* with its address as **Editor** (Viewer is enough until the buttons are switched on).
+   A separate account means the console's key opens this one Sheet and nothing else.
+3. **Its key.** On that service account: *Keys → Add key → Create new key → JSON*. A file downloads. If Google
+   says key creation is blocked by an organisation policy (`iam.disableServiceAccountKeyCreation`), an admin
+   has to allow it for this project first. Never paste the file into a chat or put it in the repo.
+4. **Deploy.** In the `worker` folder: `npx wrangler login`, then
+   `npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON` (paste the file's contents when asked), then
+   `npx wrangler deploy`. Delete the key file from your computer afterwards.
+5. **Sign-in.** In Zero Trust: *Access → Applications → Add an application → Self-hosted*, for the Worker's
+   address. Add one policy: allow emails ending in `@tevrixai.com`, sign-in by one-time PIN. Copy the
+   application's **AUD tag** into `ACCESS_AUD` in `worker/wrangler.toml`, with the team name in `ACCESS_TEAM`,
+   and deploy again. Until both are filled in, the console refuses everyone.
+6. **Who gets in.** In the Sheet's Settings tab, list every address that should open the console in
+   `DASHBOARD_USERS`, separated by commas. On Cloudflare this list is the only way in: being an editor of the
+   Sheet is not enough, as it is for the Apps Script console.

@@ -1,25 +1,29 @@
 /*
- * Wraps apps-script/Web.gs, unchanged, into a module the Worker can import: dist/web.js.
+ * Builds what the Worker serves, from the same files the Apps Script console uses.
  * A Worker cannot run code from text at run time, so this happens at build time.
  *
  *   node build.mjs
  *
- * dist/web.js exports makeWeb(globals, root): `globals` are the Apps Script stand-ins from
- * src/gas.js, `root` plays the script's global object (where the Run buttons look for Code.gs functions).
+ * dist/web.js    apps-script/Web.gs, unchanged, as a module: makeWeb(globals, root). `globals` are the
+ *                Apps Script stand-ins from src/gas.js; `root` plays the script's global object.
+ * dist/page.html the console page: apps-script/Dashboard.html, unchanged, with the browser side
+ *                (src/gas.js, src/assemble.js, Web.gs, src/client.js) in front of it.
+ * dist/page.js   the same page as a module, which is what src/index.js imports.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const read = (p) => fs.readFileSync(path.join(here, p), 'utf8');
 const GLOBALS = ['SpreadsheetApp', 'Session', 'CacheService', 'LockService', 'Utilities', 'HtmlService'];
 
-export function buildWeb() {
-  const src = fs.readFileSync(path.join(here, '..', 'apps-script', 'Web.gs'), 'utf8');
+function webModule() {
+  const src = read('../apps-script/Web.gs');
   // Everything the page may call: doGet and the ui* functions. Helpers end with "_" and stay private.
   const names = [];
   src.replace(/^function\s+([A-Za-z0-9_]+)\s*\(/gm, (m, n) => { if (n === 'doGet' || (/^ui/.test(n) && !/_$/.test(n))) names.push(n); return m; });
-  const out = [
+  const text = [
     '// Built from apps-script/Web.gs by worker/build.mjs. Do not edit: change Web.gs and build again.',
     'export const WEB_FUNCTIONS = ' + JSON.stringify(names) + ';',
     'export function makeWeb(__g, __root) {',
@@ -31,13 +35,46 @@ export function buildWeb() {
     '}',
     ''
   ].join('\n');
+  return { text, names };
+}
+
+/** A module's text as a plain script that leaves `name` on the page. Only for modules without imports. */
+function asScript(moduleText, name, exported) {
+  if (/^import\s/m.test(moduleText)) throw new Error(name + ': a module with imports cannot go on the page this way.');
+  return 'var ' + name + ' = (function () {\n' + moduleText.replace(/^export\s+/gm, '') + '\nreturn { ' + exported.join(', ') + ' };\n})();';
+}
+
+function scriptTag(src, what) {
+  if (/<\/script/i.test(src)) throw new Error(what + ' contains a closing script tag.');
+  return '<script>\n' + src + '\n</script>\n';
+}
+
+export function buildAll() {
   const dist = path.join(here, 'dist');
   fs.mkdirSync(dist, { recursive: true });
-  fs.writeFileSync(path.join(dist, 'web.js'), out);
-  return { file: path.join(dist, 'web.js'), functions: names };
+  const web = webModule();
+  fs.writeFileSync(path.join(dist, 'web.js'), web.text);
+
+  const page = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' +
+    '<meta name="robots" content="noindex"><title>Tevrix BD Console</title></head><body>\n' +
+    scriptTag(asScript(read('src/gas.js'), '__gasLib', ['createGas', 'makeContext']), 'src/gas.js') +
+    scriptTag(asScript(read('src/assemble.js'), '__assemble', ['tabsFromData', 'hintsFrom', 'isNotRead', 'StaleHints']), 'src/assemble.js') +
+    scriptTag(asScript(web.text, '__webLib', ['makeWeb']) + '\nvar __makeWeb = __webLib.makeWeb;', 'Web.gs') +
+    scriptTag(read('src/client.js'), 'src/client.js') +
+    read('../apps-script/Dashboard.html') + '\n</body></html>\n';
+  fs.writeFileSync(path.join(dist, 'page.html'), page);
+  fs.writeFileSync(path.join(dist, 'page.js'), '// Built by worker/build.mjs from apps-script/Dashboard.html. Do not edit.\nexport default ' + JSON.stringify(page) + ';\n');
+  return { web: path.join(dist, 'web.js'), page: path.join(dist, 'page.html'), functions: web.names, pageKb: Math.round(Buffer.byteLength(page) / 1024) };
+}
+
+/** Kept for the step 1 tests: builds everything, returns where web.js is. */
+export function buildWeb() {
+  const r = buildAll();
+  return { file: r.web, functions: r.functions };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const r = buildWeb();
-  console.log('built ' + path.relative(process.cwd(), r.file) + ' (' + r.functions.length + ' functions)');
+  const r = buildAll();
+  console.log('built dist/web.js (' + r.functions.length + ' functions), dist/page.html and dist/page.js (' + r.pageKb + ' KB)');
 }

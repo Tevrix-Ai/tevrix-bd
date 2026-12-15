@@ -1,0 +1,157 @@
+/*
+ * The BD console on Cloudflare. Step 2: read-only.
+ *
+ *   GET  /            the console page (apps-script/Dashboard.html with the browser side built in)
+ *   GET  /api/data    the Sheet's tabs, passed straight on from the Google Sheets API
+ *   POST /api/call    refused for now: buttons that write are switched on in step 3
+ *
+ * Every request is checked twice: Cloudflare Access must have signed it (src/access.js), and the
+ * person's address must be in DASHBOARD_USERS in the Sheet's Settings tab.
+ *
+ * The Worker never reads the tabs it passes on. Building the console's state from them happens in
+ * the browser, because the free plan allows 10 ms of computing per request and that work needs more.
+ *
+ * Settings (wrangler.toml [vars], and one secret):
+ *   SHEET_ID                      the Google Sheet
+ *   ACCESS_TEAM, ACCESS_AUD       the Cloudflare Access team name and this application's AUD tag
+ *   GOOGLE_SERVICE_ACCOUNT_JSON   secret: the service account's key file
+ *   DEV_USER                      local testing only (.dev.vars): who to be when there is no Access
+ */
+import PAGE from '../dist/page.js';
+import { accessEmail, AccessError } from './access.js';
+import { parseServiceAccount, googleToken, batchGetRaw, getValues, tabNames, explain, GoogleError } from './sheets.js';
+import { planData, hasHints, TABS, OPTIONAL_TABS } from './plan.js';
+
+const ALLOWED_MAX_AGE = 5 * 60e3;
+let allowed = null; // { sheet, at, list }
+let tabsKnown = null; // { sheet, tabs }: set only when the Sheet lacks an optional tab
+
+const SECURITY = {
+  'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer'
+};
+function json(status, obj, extra) {
+  return new Response(JSON.stringify(obj), { status, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8' }, SECURITY, extra || {}) });
+}
+function html(status, body) {
+  return new Response(body, { status, headers: Object.assign({ 'content-type': 'text/html; charset=utf-8' }, SECURITY) });
+}
+function esc(s) { return String(s).replace(/[<>&"']/g, (c) => '&#' + c.charCodeAt(0) + ';'); }
+function notice(title, text) {
+  return '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Tevrix BD Console</title>' +
+    '<div style="font:16px/1.5 system-ui,sans-serif;max-width:520px;margin:12vh auto;padding:0 20px;color:#0B0B12">' +
+    '<p style="font:500 12px/1 monospace;letter-spacing:.12em;text-transform:uppercase;color:#5A5866">Tevrix BD Console</p>' +
+    '<h1 style="font-size:32px;line-height:1.05;letter-spacing:-.03em;margin:12px 0">' + esc(title) + '</h1><p>' + text + '</p></div>';
+}
+
+function isLocal(host) { return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || /\.localhost$/.test(host); }
+
+/** The signed-in person. Fails closed: with no Access settings, only a local test address may name a user. */
+async function whoIs(request, env) {
+  if (env.ACCESS_TEAM || env.ACCESS_AUD) return accessEmail(request, env);
+  const host = new URL(request.url).hostname;
+  if (env.DEV_USER && isLocal(host)) return String(env.DEV_USER).trim().toLowerCase();
+  throw new Error('Sign-in is not set up: ACCESS_TEAM and ACCESS_AUD are missing from the Worker settings.');
+}
+
+/** DASHBOARD_USERS from the Settings tab, kept for five minutes. A new name is looked up again at once. */
+async function allowedList(env, token, email) {
+  const fresh = allowed && allowed.sheet === env.SHEET_ID && Date.now() - allowed.at < ALLOWED_MAX_AGE;
+  if (fresh && (allowed.list.indexOf(email) !== -1 || Date.now() - allowed.at < 30e3)) return allowed.list;
+  const rows = await getValues(token, env.SHEET_ID, "'Settings'!A:B");
+  const head = (rows[0] || []).map((h) => String(h).trim()), k = head.indexOf('key'), v = head.indexOf('value');
+  let list = [];
+  if (k !== -1 && v !== -1) {
+    for (const r of rows) {
+      if (String(r[k] || '').trim() === 'DASHBOARD_USERS') list = String(r[v] || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+    }
+  }
+  allowed = { sheet: env.SHEET_ID, at: Date.now(), list };
+  return list;
+}
+
+async function readTabs(env, token, query) {
+  const tabs = tabsKnown && tabsKnown.sheet === env.SHEET_ID ? tabsKnown.tabs : TABS;
+  let parts = planData(query, tabs);
+  try {
+    return { parts, res: await batchGetRaw(token, env.SHEET_ID, parts.map((p) => p.range)) };
+  } catch (e) {
+    if (!(e instanceof GoogleError) || e.status !== 400) throw e;
+    // A 400 is a range Google could not serve: a hint past the end of a tab, or an optional tab that is not there.
+    const have = await tabNames(token, env.SHEET_ID);
+    const missing = TABS.filter((t) => have.indexOf(t) === -1);
+    const needed = missing.filter((t) => OPTIONAL_TABS.indexOf(t) === -1);
+    if (needed.length) throw new GoogleError(400, 'The "' + needed[0] + '" tab is missing from the Sheet.');
+    const use = TABS.filter((t) => have.indexOf(t) !== -1);
+    if (missing.length) tabsKnown = { sheet: env.SHEET_ID, tabs: use };
+    if (!missing.length && !hasHints(parts)) throw e;
+    parts = planData(query.only ? { only: query.only } : {}, use);
+    return { parts, res: await batchGetRaw(token, env.SHEET_ID, parts.map((p) => p.range)) };
+  }
+}
+
+export async function handle(request, env) {
+  const url = new URL(request.url), path = url.pathname, api = path.indexOf('/api/') === 0;
+  const fail = (status, title, text) => (api ? json(status, { error: text.replace(/<[^>]+>/g, '') }) : html(status, notice(title, text)));
+
+  if (path !== '/' && !api) return html(404, notice('Not found', 'There is nothing at this address. <a href="/">Open the console</a>.'));
+
+  let me;
+  try { me = await whoIs(request, env); }
+  catch (e) {
+    if (e instanceof AccessError) return fail(403, 'Sign-in needed', 'Your sign-in could not be checked (' + esc(e.message) + '). Reload the page to sign in again.');
+    return fail(500, 'Not set up', esc(e.message));
+  }
+
+  let sa, token;
+  try {
+    if (!env.SHEET_ID) throw new Error('SHEET_ID is missing from the Worker settings.');
+    sa = parseServiceAccount(env.GOOGLE_SERVICE_ACCOUNT_JSON);
+    token = await googleToken(sa);
+    const list = await allowedList(env, token, me);
+    if (list.indexOf(me) === -1) {
+      return fail(403, 'No access for ' + me, 'This console is open to people listed in <b>DASHBOARD_USERS</b> in the Settings tab of the Tevrix BD Sheet. ' +
+        'Ask a founder to add your address there, then reload this page.');
+    }
+  } catch (e) {
+    if (e instanceof GoogleError) return fail(502, 'Could not reach the Sheet', esc(explain(e, sa)));
+    return fail(500, 'Not set up', esc(e.message));
+  }
+
+  if (path === '/') {
+    if (request.method !== 'GET' && request.method !== 'HEAD') return html(405, notice('Not allowed', 'This address only shows the console.'));
+    return html(200, PAGE);
+  }
+
+  if (path === '/api/data') {
+    if (request.method !== 'GET') return json(405, { error: 'Use GET.' });
+    const query = {};
+    ['only', 'leadsFrom', 'leadsCol', 'leadsWidth', 'logFrom', 'logWidth'].forEach((k) => { if (url.searchParams.has(k)) query[k] = url.searchParams.get(k); });
+    try {
+      const { parts, res } = await readTabs(env, token, query);
+      const meta = { user: me, readOnly: true, sheetUrl: 'https://docs.google.com/spreadsheets/d/' + env.SHEET_ID + '/edit', parts };
+      // Google's answer goes on as it is. What each range holds travels beside it in a header.
+      return new Response(res.body, { status: 200, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8', 'x-console-meta': encodeURIComponent(JSON.stringify(meta)) }, SECURITY) });
+    } catch (e) {
+      if (e instanceof GoogleError) return json(502, { error: explain(e, sa) });
+      throw e;
+    }
+  }
+
+  if (path === '/api/call') {
+    return json(403, { error: 'This test console is read-only. Make changes in the main console for now.' });
+  }
+  return json(404, { error: 'Unknown address.' });
+}
+
+export default {
+  async fetch(request, env) {
+    try { return await handle(request, env); }
+    catch (e) {
+      console.error(e && e.stack || e);
+      const api = new URL(request.url).pathname.indexOf('/api/') === 0;
+      return api ? json(500, { error: 'The console hit an error. Try again.' }) : html(500, notice('Something went wrong', 'The console hit an error. Reload to try again.'));
+    }
+  }
+};
+
+export function forgetForTests() { allowed = null; tabsKnown = null; }

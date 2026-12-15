@@ -26,6 +26,7 @@ Claude (18:43) labels replies and drafts answers ──▶ founder sends them fr
 | `apps-script/` | The Apps Script project bound to the Sheet: `Code.gs` (sender, reply and bounce checks, triggers), `Web.gs` and `Dashboard.html` (the BD console), `appsscript.json`. Deployed automatically, see Workflows |
 | `console/` | The console's README, a preview build on sample data, and its server and browser tests |
 | `console-link/` | The branded redirect page at console.tevrixai.com |
+| `worker/` | The same console on Cloudflare Workers, read-only and in testing. Uses `Web.gs` and `Dashboard.html` unchanged; see `worker/README.md` |
 | `claude/` | Claude's scheduled-task prompts, voice rules, ICP, lead signals and the outreach angles (draft) |
 | `SETUP.md` | The steps only a person can do, in order |
 
@@ -66,6 +67,7 @@ python -m pytest -q
 node tests/js/test_bounces.js
 node tests/js/test_email_format.js
 cd console && node tests/test_server.js
+cd worker && node tests/test_gas.mjs && node tests/test_worker.mjs
 ```
 The Python tests cover domain normalisation, size parsing, aggregation on a fake DataFrame, keep and dedupe rules, the startup sources, website matching, email and people extraction, pattern inference, email building, the verification rules, the OSINT parsers, the Maps CSV parser, `node --check` on `Code.gs`, Apps Script helpers and the email signature, and that the column names in Python, Apps Script and Claude's prompts all match `schema/headers.json`. The JS tests cover the address gate, bounce types and brake, email formatting, and the console's server functions.
 

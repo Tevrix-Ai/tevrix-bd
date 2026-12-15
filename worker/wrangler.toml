@@ -1,0 +1,21 @@
+# The BD console on Cloudflare Workers (free plan). See worker/README.md.
+name = "tevrix-bd-console"
+main = "src/index.js"
+compatibility_date = "2026-06-01"
+workers_dev = true
+
+# Puts Web.gs and Dashboard.html from apps-script/ into dist/ before every deploy.
+[build]
+command = "node build.mjs"
+
+[vars]
+# The Google Sheet "Tevrix BD - Outreach" (the same id as sheet_id in config/search.yaml).
+SHEET_ID = "1cDZcswzXjaxnZSlheKE-OulPlAy2Yzj3sPAlrv-qM7k"
+# Cloudflare Access. Until both are filled in, the Worker answers "Sign-in is not set up" to everyone.
+# ACCESS_TEAM: the team name from Zero Trust (the part before .cloudflareaccess.com).
+# ACCESS_AUD:  the Application Audience (AUD) tag of the Access application that covers this Worker.
+ACCESS_TEAM = ""
+ACCESS_AUD = ""
+
+# One secret, never written in this file or anywhere in the repo:
+#   GOOGLE_SERVICE_ACCOUNT_JSON   the service account's key file, stored with `wrangler secret put`
