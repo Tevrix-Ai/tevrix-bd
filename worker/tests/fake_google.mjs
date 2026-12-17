@@ -39,11 +39,17 @@ export function readRange(sheets, a1, extraRows) {
 }
 
 /** The parts of USER_ENTERED the console relies on: an apostrophe marks text, and a date-and-time text becomes a date. */
-export function userEntered(v, offsetMin) {
+export function userEntered(v, locale) {
   if (typeof v !== 'string') return v;
   if (v.charAt(0) === "'") return v.slice(1);
   const m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/.exec(v);
   if (m) return (Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])) / 86400000 + 25569;
+  // Day first or month first depends on the Sheet's locale, as in a real Sheet.
+  const d = /^(\d\d)\/(\d\d)\/(\d{4}) (\d\d):(\d\d):(\d\d)$/.exec(v);
+  if (d && locale !== 'ISO_ONLY') {
+    const day = locale === 'en_US' ? +d[2] : +d[1], month = locale === 'en_US' ? +d[1] : +d[2];
+    if (month >= 1 && month <= 12) return (Date.UTC(+d[3], month - 1, day, +d[4], +d[5], +d[6])) / 86400000 + 25569;
+  }
   return v;
 }
 function cut(row) { const r = row.slice(); while (r.length && !filled(r[r.length - 1])) r.pop(); return r; }
@@ -58,7 +64,8 @@ export function makeFakeGoogle(sheets, opts) {
   const access = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const clientEmail = 'console-test@tevrix-bd.iam.gserviceaccount.example';
   const team = 'https://tevrix-test.cloudflareaccess.com', aud = 'aud-of-the-console-app', kid = 'key-1';
-  const state = { sheets, calls: [], tokens: 0, shared: true, bytes: 0, scopeOf: {}, written: [], reads: 0, failWrites: false };
+  const state = { sheets, calls: [], tokens: 0, shared: true, bytes: 0, scopeOf: {}, written: [], reads: 0, failWrites: false,
+    locale: opts.locale === undefined ? 'en_GB' : opts.locale, timeZone: opts.timeZone || 'Asia/Calcutta', gridRows: opts.gridRows || {} };
   const serviceAccountJson = JSON.stringify({ type: 'service_account', client_email: clientEmail, private_key: sa.privateKey.export({ type: 'pkcs8', format: 'pem' }) });
 
   function jwt(claims, key, header) {
@@ -102,6 +109,9 @@ export function makeFakeGoogle(sheets, opts) {
       if (!state.shared) return apiError(403, 'The caller does not have permission');
       const m = /^\/v4\/spreadsheets\/([^/]+)(?:\/(values:batchGet|values:batchUpdate|values\/(.+)))?$/.exec(url.pathname);
       if (!m || m[1] !== (opts.sheetId || 'sample-sheet')) return apiError(404, 'Requested entity was not found.');
+      if (!m[2] && /properties/.test(url.searchParams.get('fields') || '') && !/sheets/.test(url.searchParams.get('fields'))) {
+        return reply(200, { properties: { locale: state.locale, timeZone: state.timeZone } });
+      }
       if (!m[2]) return reply(200, { sheets: Object.keys(state.sheets).map((title) => ({ properties: { title } })) });
       if (init.method === 'POST') {
         if (/readonly/.test(state.scopeOf[auth.slice(7)] || 'readonly')) return apiError(403, 'Request had insufficient authentication scopes.');
@@ -113,11 +123,15 @@ export function makeFakeGoogle(sheets, opts) {
             const q = /^'((?:[^']|'')+)'!([A-Z]+)(\d+)(?::[A-Z]+\d+)?$/.exec(d.range);
             const tab = q && state.sheets[q[1].replace(/''/g, "'")];
             if (!tab) return apiError(400, 'Unable to parse range: ' + d.range);
-            const c0 = colNumber(q[2]) - 1, r0 = Number(q[3]) - 1;
+            const c0 = colNumber(q[2]) - 1, r0 = Number(q[3]) - 1, name = q[1].replace(/''/g, "'");
+            // A real Sheet refuses a write below its last grid row. gridRows says how tall a tab's grid is.
+            if (state.gridRows[name] && r0 + d.values.length > state.gridRows[name]) {
+              return apiError(400, 'Invalid data[0]: Range (' + d.range.replace(/'/g, '') + ') exceeds grid limits. Max rows: ' + state.gridRows[name] + ', max columns: 10');
+            }
             d.values.forEach((vals, i) => {
               while (tab.length <= r0 + i) tab.push([]);
               const row = tab[r0 + i];
-              vals.forEach((v, j) => { while (row.length < c0 + j) row.push(''); row[c0 + j] = userEntered(v); });
+              vals.forEach((v, j) => { while (row.length < c0 + j) row.push(''); row[c0 + j] = userEntered(v, state.locale); });
               tab[r0 + i] = cut(row);
             });
             state.written.push(d.range);
@@ -130,7 +144,7 @@ export function makeFakeGoogle(sheets, opts) {
           const tab = q && state.sheets[q[1].replace(/''/g, "'")];
           if (!tab) return apiError(400, 'Unable to parse range: ' + ap[1]);
           while (tab.length && !tab[tab.length - 1].some(filled)) tab.pop();
-          body.values.forEach((vals) => tab.push(cut(vals.map((v) => userEntered(v)))));
+          body.values.forEach((vals) => tab.push(cut(vals.map((v) => userEntered(v, state.locale)))));
           state.written.push(q[1] + ' +' + body.values.length);
           return reply(200, { updates: { updatedRows: body.values.length } });
         }

@@ -80,7 +80,10 @@ Fill `ACCESS_TEAM` and `ACCESS_AUD` in `wrangler.toml` before the deploy. The ke
 
 - **Who gets in:** only addresses in `DASHBOARD_USERS`. Being an editor of the Sheet is not enough here.
 - **No shared lock.** Apps Script queues console actions behind one lock. Here each action is a quick read, run and write. Two people changing the same row in the same half second can overwrite each other; new Leads and Log rows are appended by Google, so those cannot collide.
-- **Text is entered as if typed** (`USER_ENTERED`), which is the nearest match to Apps Script's `setValue`. This has only been checked against a pretend Google so far.
+- **Text is entered as if typed** (`USER_ENTERED`), which is the nearest match to Apps Script's `setValue`. Checked on a copy of the real Sheet on 17 Dec 2026: dates land as real dates, true/false and numbers keep their type, and text that starts with `=` or `+` stays text.
+- **Dates are typed in the Sheet's own locale** (`17/12/2026 15:10:40` in a UK-locale Sheet), read from the Sheet's settings together with its time zone. Apps Script's `setValue` shows a date without its time in the Outreach tab; here the time shows too. The value underneath is the same.
+- **A new row straight after the last filled row is appended by Google**, not written to a numbered row. A tab can be full to its last grid row (LinkedIn is), and Google refuses a write below the grid.
+- **The Log line is saved after the answer goes back to the page**, so a click does not wait for it.
 - **The Run buttons start within a minute, not at once.** The steps are functions in `Code.gs`, which only Apps Script can run. A request older than 10 minutes is not run. If no answer comes within two and a half minutes, the page says so and points at **Install triggers**.
 
 ## Not done yet

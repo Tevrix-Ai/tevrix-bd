@@ -39,7 +39,7 @@ function setup(opts) {
   if (opts.prep) opts.prep(data);
   const api = {};
   Object.keys(data).forEach((n) => { api[n] = toApiValues(data[n].data); });
-  const google = makeFakeGoogle(api);
+  const google = makeFakeGoogle(api, { locale: opts.locale, gridRows: opts.gridRows });
   const ranges = [], inner = google.fetch;
   globalThis.fetch = (input, init) => {
     const u = new URL(typeof input === 'string' ? input : input.url);
@@ -51,18 +51,21 @@ function setup(opts) {
     SHEET_ID: google.sheetId, ACCESS_TEAM: 'tevrix-test', ACCESS_AUD: google.aud, GOOGLE_SERVICE_ACCOUNT_JSON: google.serviceAccountJson,
     ALLOW_WRITES: 'true', BD_ACCOUNT: 'bd@tevrix.example'
   }, opts.env || {});
+  const background = [];
   async function call(fn, args, o) {
     o = o || {};
     const headers = Object.assign({ 'cf-access-jwt-assertion': google.accessToken(o.email || USER), 'content-type': 'application/json', 'x-console': '1', origin: ORIGIN }, o.headers || {});
     Object.keys(headers).forEach((k) => { if (headers[k] === null) delete headers[k]; });
+    // As on Cloudflare: work handed to waitUntil carries on after the answer has gone back to the page.
+    const cf = { waitUntil: (p) => background.push(p) };
     const res = await worker.default.fetch(new Request(ORIGIN + '/api/call', {
       method: o.method || 'POST', headers, body: o.body !== undefined ? o.body : JSON.stringify({ fn, args, hint: o.hint })
-    }), env);
+    }), env, o.noWait ? cf : undefined);
     return { status: res.status, body: await res.json() };
   }
   const row = (tab, id) => { const h = api[tab][0].indexOf('lead_id'); return api[tab].findIndex((r) => r[h] === id) + 1; };
   const pick = (pred) => plain(old.uiGetState()).outreach.find(pred);
-  return { old, api, google, env, call, ranges, row, pick };
+  return { old, api, google, env, call, ranges, row, pick, background };
 }
 
 /** Runs one action both ways and compares the answer and every cell. Returns what the Worker did. */
@@ -138,6 +141,67 @@ test('approve is refused for the same reasons, in the same words', async () => {
   await same(s3, 'uiUndo', [d.lead_id]); // stopped rows cannot go back to review
 });
 
+test('a tab full to its last row: the new row is appended, not written below the grid', async () => {
+  // The real LinkedIn tab has no spare rows. Google refuses a write below the last grid row, so the new row
+  // has to go in as an append, which makes the tab one row longer.
+  const s = setup({ gridRows: { LinkedIn: 6 } }), d = s.pick((o) => drafted(o) && o.country === 'UK'); // not on the LinkedIn list yet
+  assert.strictEqual(s.api.LinkedIn.length, 6);
+  const r = await same(s, 'uiToLinkedIn', [d.lead_id]);
+  assert.ok(r.written.indexOf('LinkedIn +1') !== -1, r.written.join(' | '));
+  assert.strictEqual(s.api.LinkedIn.length, 7);
+  // Tick-box columns holding FALSE all the way down: the new row goes straight after the last real one,
+  // inside the grid, as Web.gs works out. That one is an ordinary write.
+  const ticks = (data) => { for (let i = 0; i < 5; i++) data.LinkedIn.data.push(['', '', '', '', '', '', '', false, false, '']); };
+  const s2 = setup({ prep: ticks, gridRows: { LinkedIn: 11 } }), d2 = s2.pick((o) => drafted(o) && o.country === 'UK');
+  const r2 = await same(s2, 'uiToLinkedIn', [d2.lead_id]);
+  assert.ok(r2.written.some((w) => /^'LinkedIn'!A7:J7$/.test(w)), r2.written.join(' | '));
+  assert.strictEqual(s2.api.LinkedIn.length, 11);
+});
+
+test('dates are typed the way the Sheet\'s locale shows them, and land as the same moment', async () => {
+  for (const locale of ['en_GB', 'en_US', 'fr_FR', '']) {
+    const s = setup({ locale }), d = s.pick((o) => drafted(o) && o.country === 'UK');
+    let typed = '';
+    const inner = globalThis.fetch;
+    globalThis.fetch = (input, init) => {
+      if (/values:batchUpdate$/.test(String(typeof input === 'string' ? input : input.url))) {
+        for (const x of JSON.parse(init.body).data) if (/!V\d+:V\d+$/.test(x.range)) typed = x.values[0][0];
+      }
+      return inner(input, init);
+    };
+    await same(s, 'uiDecide', [d.lead_id, 'approve']);   // same() checks the cell holds the same moment as the old stand-in's
+    globalThis.fetch = inner;
+    const shape = locale === 'en_GB' || locale === 'en_US' ? /^\d\d\/\d\d\/\d{4} \d\d:\d\d:\d\d$/ : /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/;
+    assert.match(typed, shape, locale + ': ' + typed);
+    const day = new Date(NOW + 330 * 60000).getUTCDate(), month = new Date(NOW + 330 * 60000).getUTCMonth() + 1;
+    if (locale === 'en_GB') assert.strictEqual(Number(typed.slice(0, 2)), day);
+    if (locale === 'en_US') assert.strictEqual(Number(typed.slice(0, 2)), month);
+  }
+});
+
+test('the page gets its answer once the change is saved; the Log line follows', async () => {
+  const s = setup(), d = s.pick((o) => drafted(o) && o.country === 'UK'), before = s.api.Log.length;
+  let logAppends = 0, release;
+  const hold = new Promise((ok) => { release = ok; });
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (/'Log'!A1:append|%27Log%27!A1:append/.test(String(typeof input === 'string' ? input : input.url))) { logAppends++; await hold; }
+    return inner(input, init);
+  };
+  const r = await s.call('uiDecide', [d.lead_id, 'approve'], { noWait: true });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.result.stage, 'approved');
+  assert.strictEqual(s.api.Outreach[s.row('Outreach', d.lead_id) - 1][1], 'approved', 'the change is in the Sheet when the answer comes back');
+  assert.strictEqual(s.api.Log.length, before, 'the Log line is still on its way');
+  assert.strictEqual(s.background.length, 1, 'and Cloudflare was asked to keep going until it is saved');
+  release();
+  await Promise.all(s.background);
+  globalThis.fetch = inner;
+  assert.strictEqual(logAppends, 1);
+  assert.strictEqual(s.api.Log.length, before + 1);
+  assert.deepStrictEqual(s.api.Log[before].slice(1, 4), [USER, 'approve', d.lead_id]);
+});
+
 test('skip, undo, and the least busy mailbox', async () => {
   const s = setup({ prep: (data) => { data.Settings.data.find((r) => r[0] === 'MAILBOXES')[1] = 'team@tryhireminds.example, second@tryhireminds.example'; } });
   const d = s.pick((o) => drafted(o) && o.country === 'UK');
@@ -175,7 +239,7 @@ test('replies: save, send, cancel, label and stage', async () => {
 test('do not contact: from a stage, by address and by domain, stopping open rows', async () => {
   const s = setup(), d = s.pick((o) => o.stage === 'replied');
   const r = await same(s, 'uiSetStage', [d.lead_id, 'dnc']);
-  assert.ok(r.written.some((w) => /^'Do not contact'!A\d+:D\d+$/.test(w)), r.written.join(' | '));
+  assert.ok(r.written.indexOf('Do not contact +1') !== -1, r.written.join(' | '));
   await same(s, 'uiReply', [s.pick((o) => o.stage === 'replied').lead_id, 'Hello again', 'send']);
   const open = s.pick((o) => o.stage === 'sent_1');
   const r2 = await same(s, 'uiDncAdd', ['@' + open.email.split('@')[1], '']);
