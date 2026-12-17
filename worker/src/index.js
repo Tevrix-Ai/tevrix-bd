@@ -28,9 +28,9 @@ import PAGE from '../dist/page.js';
 import { accessEmail, AccessError } from './access.js';
 import { makeWeb } from '../dist/web.js';
 import SCHEMA from '../dist/schema.js';
-import { parseServiceAccount, googleToken, batchGetRaw, batchGet, batchUpdate, appendRows, getValues, tabNames, explain, GoogleError, SCOPE_READ, SCOPE_WRITE } from './sheets.js';
+import { parseServiceAccount, googleToken, batchGetRaw, batchGet, batchUpdate, appendRows, getValues, tabNames, sheetSettings, explain, explainSave, GoogleError, SCOPE_READ, SCOPE_WRITE } from './sheets.js';
 import { planData, hasHints, TABS, OPTIONAL_TABS } from './plan.js';
-import { createGas, makeContext, writesToApi, dateToCellText, NotRead } from './gas.js';
+import { createGas, makeContext, writesToApi, dateToCellText, zoneOffsetMin, NotRead } from './gas.js';
 import { NEEDS, APPEND_ONLY, readFor } from './needs.js';
 
 // Web.gs, ready to run. Its "who is allowed" list is not kept between calls here: each call reads Settings afresh.
@@ -38,6 +38,16 @@ const gas = createGas({ keepCache: false });
 const web = makeWeb(gas.globals, {});
 const headersSeen = {}; // sheet id -> { tab: its header row as last read }, starting from the schema
 const MAX_CALL_BYTES = 200000;
+const SHEET_SETTINGS_MAX_AGE = 10 * 60e3;
+let sheetInfo = null; // { sheet, at, locale, timeZone }
+
+/** The Sheet's locale and time zone, kept for ten minutes: dates are written the way that Sheet shows them. */
+async function settingsOf(env, token) {
+  if (sheetInfo && sheetInfo.sheet === env.SHEET_ID && Date.now() - sheetInfo.at < SHEET_SETTINGS_MAX_AGE) return sheetInfo;
+  const s = await sheetSettings(token, env.SHEET_ID);
+  sheetInfo = { sheet: env.SHEET_ID, at: Date.now(), locale: s.locale, timeZone: s.timeZone, offsetMin: zoneOffsetMin(s.timeZone, new Date()) };
+  return sheetInfo;
+}
 const READ_ONLY = 'This console is read-only for now. Make changes in the main console.';
 
 const ALLOWED_MAX_AGE = 5 * 60e3;
@@ -107,7 +117,7 @@ async function readTabs(env, token, query) {
   }
 }
 
-export async function handle(request, env) {
+export async function handle(request, env, cf) {
   const url = new URL(request.url), path = url.pathname, api = path.indexOf('/api/') === 0;
   const fail = (status, title, text) => (api ? json(status, { error: text.replace(/<[^>]+>/g, '') }) : html(status, notice(title, text)));
 
@@ -162,9 +172,9 @@ export async function handle(request, env) {
     // Only this console's own page may ask for a change: a page on another site cannot send this header or this origin.
     const origin = request.headers.get('origin');
     if ((origin && origin !== url.origin) || request.headers.get('x-console') !== '1') return json(403, { error: 'This request did not come from the console.' });
-    try { return await call(request, env, me, token, sa); }
+    try { return await call(request, env, me, token, sa, cf); }
     catch (e) {
-      if (e instanceof GoogleError) return json(502, { error: explain(e, sa) });
+      if (e instanceof GoogleError) return json(502, { error: e.saving ? explainSave(e, sa) : explain(e, sa) });
       throw e;
     }
   }
@@ -172,14 +182,15 @@ export async function handle(request, env) {
 }
 
 /** One console action: read what it needs, run the Web.gs function, write what it changed. */
-async function call(request, env, me, token, sa) {
+async function call(request, env, me, token, sa, cf) {
   const text = await request.text();
   if (text.length > MAX_CALL_BYTES) return json(413, { error: 'That is too much text for one save.' });
   let body;
   try { body = JSON.parse(text); } catch (e) { body = null; }
   const fn = body && body.fn, args = body && body.args;
   if (typeof fn !== 'string' || !Array.isArray(args)) return json(400, { error: 'The console sent a request it should not have.' });
-  if (fn === 'uiRun') return queueRun(env, me, token, args);
+  const info = await settingsOf(env, token);
+  if (fn === 'uiRun') return queueRun(env, me, token, args, info);
   if (!Object.prototype.hasOwnProperty.call(NEEDS, fn) || typeof web[fn] !== 'function') return json(400, { error: 'Script function not found: ' + fn });
 
   const headers = headersSeen[env.SHEET_ID] || (headersSeen[env.SHEET_ID] = Object.assign({}, SCHEMA));
@@ -188,7 +199,7 @@ async function call(request, env, me, token, sa) {
     const got = await readFor(fn, args, { read, headers, hint: body.hint, mode });
     const ctx = makeContext({
       tabs: got.tabs, appendOnly: APPEND_ONLY, user: me, serviceEmail: String(env.BD_ACCOUNT || '').trim().toLowerCase(),
-      url: 'https://docs.google.com/spreadsheets/d/' + env.SHEET_ID + '/edit'
+      url: 'https://docs.google.com/spreadsheets/d/' + env.SHEET_ID + '/edit', tz: info.timeZone, offsetMin: info.offsetMin, locale: info.locale
     });
     let result;
     try { result = gas.run(ctx, () => web[fn].apply(null, args)); }
@@ -208,10 +219,10 @@ async function call(request, env, me, token, sa) {
     // What Web.gs says to the person ("already approved", "no email address"): shown in the console as it is.
     // In Apps Script each cell is saved the moment Web.gs sets it, so what it set before stopping stays saved
     // (an approve that is refused still keeps the edits made with it). The same here.
-    if (e && e.ctx) await save(e.ctx, token, env);
+    if (e && e.ctx) await save(e.ctx, token, env, cf);
     return json(400, { error: String((e && e.message) || e) });
   }
-  await save(done.ctx, token, env);
+  await save(done.ctx, token, env, cf);
   return new Response('{"result":' + done.out + '}', { status: 200, headers: Object.assign({ 'content-type': 'application/json; charset=utf-8' }, SECURITY) });
 }
 
@@ -220,32 +231,38 @@ async function call(request, env, me, token, sa) {
  * Log (Google appends it, so two requests cannot collide). runRequestTick in Code.gs runs it within a minute
  * and logs run_done with the same id; the page waits for that row.
  */
-async function queueRun(env, me, token, args) {
+async function queueRun(env, me, token, args, info) {
   const key = String(args[0]), spec = Object.prototype.hasOwnProperty.call(web.UI_RUN, key) ? web.UI_RUN[key] : null;
   if (!spec) return json(400, { error: 'Unknown action "' + key + '".' });
   // Starting an email run is checked against the Settings tab as it is now, not as it was five minutes ago.
   if ((await allowedList(env, token, me, true)).indexOf(me) === -1) return json(400, { error: 'No access for ' + me + '. Ask a founder to add you to DASHBOARD_USERS in Settings.' });
   const rand = crypto.getRandomValues(new Uint8Array(4));
   const id = 'R-' + Date.now().toString(36) + '-' + Array.from(rand, (b) => ('0' + b.toString(16)).slice(-2)).join('');
-  const cells = { time: dateToCellText(new Date(), 330), mailbox: me, action: 'run_request', lead_id: id, detail: key };
+  const cells = { time: dateToCellText(new Date(), info.offsetMin, info.locale), mailbox: me, action: 'run_request', lead_id: id, detail: key };
   await appendRows(token, env.SHEET_ID, "'Log'!A1", [SCHEMA.Log.map((h) => (h in cells ? cells[h] : ''))]);
   return json(200, { result: { ok: true, queued: true, id, label: spec.label, message: spec.label + ' is queued. It starts within a minute.' } });
 }
 
-async function save(ctx, token, env) {
+async function save(ctx, token, env, cf) {
   const w = writesToApi(ctx);
   const isLog = (a) => /^'Log'!/.test(a.range);
-  await batchUpdate(token, env.SHEET_ID, w.data);
-  for (const a of w.appends.filter((x) => !isLog(x))) await appendRows(token, env.SHEET_ID, a.range, a.values);
-  // The change itself is saved by now. A Log line that fails to save does not undo it or fail the click.
-  for (const a of w.appends.filter(isLog)) {
-    try { await appendRows(token, env.SHEET_ID, a.range, a.values); } catch (e) { console.error('Log row not saved: ' + (e && e.message)); }
-  }
+  try {
+    await batchUpdate(token, env.SHEET_ID, w.data);
+    for (const a of w.appends.filter((x) => !isLog(x))) await appendRows(token, env.SHEET_ID, a.range, a.values);
+  } catch (e) { if (e instanceof GoogleError) e.saving = true; throw e; }
+  // The change itself is saved by now, so the page gets its answer; the Log line follows. A Log line that fails
+  // to save does not undo the change or fail the click.
+  const logged = (async () => {
+    for (const a of w.appends.filter(isLog)) {
+      try { await appendRows(token, env.SHEET_ID, a.range, a.values); } catch (e) { console.error('Log row not saved: ' + (e && e.message)); }
+    }
+  })();
+  if (cf && typeof cf.waitUntil === 'function') cf.waitUntil(logged); else await logged;
 }
 
 export default {
-  async fetch(request, env) {
-    try { return await handle(request, env); }
+  async fetch(request, env, cf) {
+    try { return await handle(request, env, cf); }
     catch (e) {
       console.error(e && e.stack || e);
       const api = new URL(request.url).pathname.indexOf('/api/') === 0;
@@ -254,4 +271,4 @@ export default {
   }
 };
 
-export function forgetForTests() { allowed = null; tabsKnown = null; Object.keys(headersSeen).forEach((k) => delete headersSeen[k]); }
+export function forgetForTests() { allowed = null; tabsKnown = null; sheetInfo = null; Object.keys(headersSeen).forEach((k) => delete headersSeen[k]); }

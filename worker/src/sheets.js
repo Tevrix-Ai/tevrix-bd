@@ -126,6 +126,14 @@ export async function getValues(token, sheetId, range) {
   return (await res.json()).values || [];
 }
 
+/** The Sheet's locale and time zone (File > Settings in the Sheet): how dates are typed, and what "now" is there. */
+export async function sheetSettings(token, sheetId) {
+  const res = await fetch(API + encodeURIComponent(sheetId) + '?fields=properties(locale,timeZone)', { headers: { authorization: 'Bearer ' + token } });
+  if (!res.ok) throw new GoogleError(res.status, await errorText(res));
+  const p = (await res.json()).properties || {};
+  return { locale: p.locale || '', timeZone: p.timeZone || 'Asia/Kolkata' };
+}
+
 /** The tab names, for a Sheet that lacks one of the optional tabs. */
 export async function tabNames(token, sheetId) {
   const res = await fetch(API + encodeURIComponent(sheetId) + '?fields=sheets.properties.title', { headers: { authorization: 'Bearer ' + token } });
@@ -134,6 +142,12 @@ export async function tabNames(token, sheetId) {
 }
 
 /** What to tell a person when Google says no. */
+/** What to tell a person when Google says no to a save. */
+export function explainSave(e, sa) {
+  if (e.status === 403) return explain(e, sa);
+  return 'That could not be saved to the Sheet (' + e.message + '). Reload and check before trying again.';
+}
+
 export function explain(e, sa) {
   if (e.status === 403) return 'Google refused access to the Sheet. Share the Sheet with ' + (sa ? sa.client_email : 'the service account') + ' as Editor and try again.';
   if (e.status === 404) return 'Google could not find the Sheet. Check SHEET_ID in the Worker settings.';

@@ -194,6 +194,9 @@ class Range {
   setValues(vals) {
     const sh = this.sheet;
     sh.need_();
+    // Where the tab ended before this write. A new row straight after it is handed to the Sheets API to append:
+    // the tab may be full to its last grid row (the LinkedIn tab is), and a write below the grid is refused.
+    const lastBefore = sh.sparse ? sh.knownLast : sh.getLastRow();
     for (let i = 0; i < vals.length; i++) {
       const r = this.r + i;
       if (r === 1) throw new Error('The header row of "' + sh.name + '" is not written from the console.');
@@ -206,9 +209,13 @@ class Range {
         row[c] = (typeof v === 'string' && v.charAt(0) === "'") ? v.slice(1) : v;
       }
     }
-    if (sh.sparse && this.r > sh.knownLast) {
+    if (sh.sparse && this.r > lastBefore) {
       // A new row on a partly read tab: where the tab really ends is for the Sheets API to say.
       if (this.c !== 1) throw new NotRead(sh.name, 'The end');
+      sh.ctx.writes.push({ tab: sh.name, append: true, values: vals.map((r) => r.slice()) });
+      return this;
+    }
+    if (!sh.sparse && sh.firstRow === 2 && this.c === 1 && this.r === lastBefore + 1) {
       sh.ctx.writes.push({ tab: sh.name, append: true, values: vals.map((r) => r.slice()) });
       return this;
     }
@@ -276,7 +283,7 @@ export function makeContext(opts) {
   const ctx = {
     user: opts.user || '', serviceEmail: opts.serviceEmail || '', editors: opts.editors || [], owner: opts.owner || '',
     url: opts.url || '', tz: opts.tz || 'Asia/Kolkata', offsetMin: opts.offsetMin === undefined ? 330 : opts.offsetMin,
-    writes: [], sheets: {}
+    locale: opts.locale || '', writes: [], sheets: {}
   };
   Object.keys(opts.tabs || {}).forEach((name) => { ctx.sheets[name] = new Sheet(ctx, name, opts.tabs[name]); });
   (opts.appendOnly || []).forEach((name) => { if (!ctx.sheets[name]) ctx.sheets[name] = new Sheet(ctx, name, null); });
@@ -347,9 +354,23 @@ export function createGas(opts) {
   return { globals, run, cache };
 }
 
+// How a date and time is typed in each Sheet locale, so the cell looks like the ones Apps Script writes
+// (17/12/2026 14:57:39 in a UK-locale Sheet). A locale not listed here gets the year-first form, which every
+// locale reads the same way.
+const DAY_FIRST = ['en_GB', 'en_IN', 'en_AU', 'en_NZ', 'en_IE', 'en_ZA', 'en_SG'];
+
 /** A date as text the Sheet reads back as a date and time (written with USER_ENTERED). */
-export function dateToCellText(d, offsetMin) {
-  return formatDate(d, offsetMin, 'yyyy-MM-dd HH:mm:ss');
+export function dateToCellText(d, offsetMin, locale) {
+  const fmt = DAY_FIRST.indexOf(locale) !== -1 ? 'dd/MM/yyyy HH:mm:ss' : locale === 'en_US' ? 'MM/dd/yyyy HH:mm:ss' : 'yyyy-MM-dd HH:mm:ss';
+  return formatDate(d, offsetMin, fmt);
+}
+
+/** Minutes a time zone is ahead of UTC at one moment ("Asia/Kolkata" -> 330). */
+export function zoneOffsetMin(zone, at) {
+  const p = {};
+  new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(at).forEach((x) => { p[x.type] = Number(x.value); });
+  return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(at.getTime() / 1000) * 1000) / 60000);
 }
 
 function colLetters(n) {
@@ -363,7 +384,7 @@ function colLetters(n) {
  * `appends` for values:append, one per tab that was not read.
  */
 export function writesToApi(context) {
-  const enc = (v) => (Object.prototype.toString.call(v) === '[object Date]' ? dateToCellText(v, context.offsetMin)
+  const enc = (v) => (Object.prototype.toString.call(v) === '[object Date]' ? dateToCellText(v, context.offsetMin, context.locale)
     : v === null || v === undefined ? '' : v);
   const quote = (tab) => "'" + tab.replace(/'/g, "''") + "'";
   const data = [], appends = [];

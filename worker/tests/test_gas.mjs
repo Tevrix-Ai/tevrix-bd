@@ -1,7 +1,7 @@
 // Checks that Web.gs gives the same answers on the Sheet-backed stand-in (src/gas.js) as on the
 // console's existing one (console/preview/fakegas.js), from the same sample Sheet.  node tests/test_gas.mjs
 import assert from 'node:assert';
-import { makeContext, tabFromValues, writesToApi, serialToDate, dateToSerial, isDateHeader, dateToCellText } from '../src/gas.js';
+import { makeContext, tabFromValues, writesToApi, serialToDate, dateToSerial, isDateHeader, dateToCellText, zoneOffsetMin } from '../src/gas.js';
 import { bootFake, bootWorkerWeb, toApiValues, OFFSET_MIN } from './helpers.mjs';
 
 const USER = 'founder@tevrix.example';
@@ -44,6 +44,15 @@ test('dates: serial numbers and dates convert both ways in Sheet time', () => {
   assert.ok(Math.abs((serial % 1) - 10 / 24) < 1e-9, '10:00 is 10/24 of a day');
   assert.strictEqual(serialToDate(serial, OFFSET_MIN).getTime(), d.getTime());
   assert.strictEqual(dateToCellText(d, OFFSET_MIN), '2026-12-15 10:00:00');
+  // Typed the way the Sheet's own locale shows a date, so it looks like the dates Apps Script writes.
+  assert.strictEqual(dateToCellText(d, OFFSET_MIN, 'en_GB'), '15/12/2026 10:00:00');
+  assert.strictEqual(dateToCellText(d, OFFSET_MIN, 'en_US'), '12/15/2026 10:00:00');
+  assert.strictEqual(dateToCellText(d, OFFSET_MIN, 'de_DE'), '2026-12-15 10:00:00', 'a locale not on the list gets the form every locale reads alike');
+  assert.strictEqual(zoneOffsetMin('Asia/Calcutta', d), 330);
+  assert.strictEqual(zoneOffsetMin('Asia/Kolkata', d), 330);
+  assert.strictEqual(zoneOffsetMin('Europe/London', d), 0);
+  assert.strictEqual(zoneOffsetMin('Europe/London', new Date('2026-07-01T12:00:00Z')), 60);
+  assert.strictEqual(zoneOffsetMin('America/New_York', d), -300);
   assert.ok(isDateHeader('sent_1_at') && isDateHeader('date') && isDateHeader('time') && isDateHeader('found_at'));
   assert.ok(!isDateHeader('score') && !isDateHeader('update') && !isDateHeader('status'));
 });
@@ -123,10 +132,13 @@ test('add a lead: the new row lands straight after the last one', async () => {
   const ctx = contextFor(api, { skip: ['Log'] });
   const before = api.Leads.length;
   gas.run(ctx, () => web.uiAddLead({ company: 'Tern Street Bakery', website: 'https://ternstreet.example', country: 'UK' }));
-  const w = writesToApi(ctx).data.filter((d) => d.range.indexOf("'Leads'!") === 0);
+  // Straight after the last filled row means "append": Google places it, and makes the tab longer if it is full.
+  const out = writesToApi(ctx);
+  assert.strictEqual(out.data.filter((d) => d.range.indexOf("'Leads'!") === 0).length, 0);
+  const w = out.appends.filter((d) => d.range === "'Leads'!A1");
   assert.strictEqual(w.length, 1);
-  assert.ok(w[0].range.indexOf("'Leads'!A" + (before + 1) + ':') === 0, w[0].range);
   assert.ok(w[0].values[0].indexOf('Tern Street Bakery') !== -1);
+  assert.strictEqual(ctx.sheets.Leads.getLastRow(), before + 1, 'and Web.gs sees the row where it will land');
 });
 
 function a1(n) { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = (n - m - 1) / 26; } return s; }
