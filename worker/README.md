@@ -1,6 +1,6 @@
 # The BD console on Cloudflare
 
-A second home for the BD console, on Cloudflare's free plan, so it opens faster than the Apps Script web app. **Status: step 5 of 6.** Reading, every button that changes the Sheet, the Run buttons and automatic deploys are built and tested on sample data. It is deployed read-only: the buttons stay switched off (`ALLOW_WRITES = "false"`) until the console has been checked against a copy of the real Sheet.
+A second home for the BD console, on Cloudflare's free plan, so it opens faster than the Apps Script web app. **Status: step 6 of 6, in side-by-side use.** It is live at https://tevrix-bd-console.tevrix.workers.dev with the buttons on (`ALLOW_WRITES = "true"` since 17 Dec 2026), next to the Apps Script console. Every action was run against a copy of the real Sheet first. The main link, console.tevrixai.com, has not been moved here yet.
 
 Only the console moves. The Sheet stays the single place the data lives, and the sender, the reply checks and the lead intake stay where they are.
 
@@ -27,7 +27,7 @@ browser: looks at the newest Log rows every 5 seconds until run_done is there, t
 - **The browser builds the screens, not the Worker.** The free plan allows 10 ms of computing per request. Building the console's state from the Sheet takes 11 to 16 ms at today's size and far more later (`tests/bench.mjs`), so the Worker passes Google's answer straight through and the page does that work. The Worker's own share is about 0.2 ms, or 2 ms when it has just started (`tests/bench_worker.mjs`).
 - **Smaller downloads after the first load.** The page remembers where the newest Leads and Log rows start and asks only for those next time (`src/plan.js`, `src/assemble.js`). If that no longer fits the Sheet, whole tabs are read again.
 - **Two locks on the door.** Cloudflare Access signs each request; the Worker checks that signature itself (`src/access.js`) and then checks the address against `DASHBOARD_USERS` in the Settings tab. With no Access settings the Worker refuses everyone.
-- **Read-only unless switched on.** With `ALLOW_WRITES` not `"true"`, the Worker refuses every change and asks Google for the read-only scope, so it could not change the Sheet even by mistake.
+- **Read-only unless switched on.** With `ALLOW_WRITES` not `"true"`, the Worker refuses every change and asks Google for the read-only scope, so it could not change the Sheet even by mistake. That is also the quick way back if something looks wrong: set it to `"false"` and deploy.
 - **A click reads little.** Outreach and Leads grow, and reading a whole tab costs computing in proportion. An action reads a few columns top to bottom and the one row it works on (`src/needs.js`). That list is a cost saving, not a safety rule: if `Web.gs` reaches for a cell that was not read, `src/gas.js` stops it, and the Worker reads the whole tabs and runs the action again.
 - **Same results as Apps Script.** `tests/test_calls.mjs` runs every action two ways from the same sample Sheet, the old stand-in and the Worker, and compares the answer and every cell of every tab, refusals included.
 
@@ -88,7 +88,6 @@ Fill `ACCESS_TEAM` and `ACCESS_AUD` in `wrangler.toml` before the deploy. The ke
 
 ## Not done yet
 
-- **A check on a copy of the real Sheet**, before `ALLOW_WRITES` is set to `"true"`: run the same actions in both consoles and compare the cells, dates and tick boxes above all.
 - **The one-minute timer is not live.** It arrives when this branch reaches `main` (the Apps Script deploy), and then someone has to use **Tevrix BD → Install triggers** in the Sheet once, as the BD account. Until then a Run button here waits and then says there is no result.
 - **Automatic deploys are not live**: they start once this branch is on `main` and the `CLOUDFLARE_API_TOKEN` secret exists.
 - Pointing console.tevrixai.com here (step 6), after a week of side-by-side use.
