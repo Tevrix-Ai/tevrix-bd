@@ -10,6 +10,7 @@
  *                (src/gas.js, src/assemble.js, Web.gs, src/client.js) in front of it.
  * dist/page.js   the same page as a module, which is what src/index.js imports.
  * dist/schema.js schema/headers.json as a module.
+ * dist/icons.js  the tab icon and the phone home-screen icon from assets/, as base64 text.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -76,13 +77,19 @@ export function buildAll() {
 
   const page = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' +
-    '<meta name="robots" content="noindex"><title>Tevrix BD Console</title></head><body>\n' +
+    '<meta name="robots" content="noindex"><title>Tevrix BD Console</title>' +
+    '<link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">' +
+    '</head><body>\n' +
     scriptTag(asScript(read('src/gas.js'), '__gasLib', ['createGas', 'makeContext']), 'src/gas.js') +
     scriptTag(asScript(read('src/assemble.js'), '__assemble', ['tabsFromData', 'hintsFrom', 'isNotRead', 'StaleHints']), 'src/assemble.js') +
     scriptTag(asScript(web.text, '__webLib', ['makeWeb']) + '\nvar __makeWeb = __webLib.makeWeb;', 'Web.gs') +
     scriptTag(read('src/client.js'), 'src/client.js') +
     read('../apps-script/Dashboard.html') + '\n</body></html>\n';
   fs.writeFileSync(path.join(dist, 'page.html'), page);
+  // The Tevrix AI brain mark (cut from console-link/logo.jpg), for the browser tab and a phone's home screen.
+  const icon = (f) => fs.readFileSync(path.join(here, 'assets', f)).toString('base64');
+  fs.writeFileSync(path.join(dist, 'icons.js'), '// Built from worker/assets by worker/build.mjs. Do not edit.\nexport default ' +
+    JSON.stringify({ '/icon.png': icon('icon.png'), '/favicon.ico': icon('icon.png'), '/apple-touch-icon.png': icon('apple-touch-icon.png') }) + ';\n');
   fs.writeFileSync(path.join(dist, 'page.js'), '// Built by worker/build.mjs from apps-script/Dashboard.html. Do not edit.\nexport default ' + JSON.stringify(page) + ';\n');
   return { web: path.join(dist, 'web.js'), page: path.join(dist, 'page.html'), functions: web.names, pageKb: Math.round(Buffer.byteLength(page) / 1024) };
 }

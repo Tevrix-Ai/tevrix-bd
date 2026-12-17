@@ -44,6 +44,7 @@ browser: looks at the newest Log rows every 5 seconds until run_done is there, t
 | `src/assemble.js` | Browser: turns Google's answer into tabs, works out the next load's hints |
 | `src/client.js` | Browser: gives `Dashboard.html` the `google.script.run` it expects |
 | `build.mjs` | Builds `dist/` from `apps-script/` and `src/` |
+| `assets/` | The tab icon and the phone home-screen icon: the Tevrix AI brain mark, cut from `console-link/logo.jpg` |
 | `wrangler.toml` | Cloudflare settings (no secrets) |
 | `tests/` | Tests, a pretend Google, the timing runs and a local server |
 

@@ -28,6 +28,7 @@ import PAGE from '../dist/page.js';
 import { accessEmail, AccessError } from './access.js';
 import { makeWeb } from '../dist/web.js';
 import SCHEMA from '../dist/schema.js';
+import ICONS from '../dist/icons.js';
 import { parseServiceAccount, googleToken, batchGetRaw, batchGet, batchUpdate, appendRows, getValues, tabNames, sheetSettings, explain, explainSave, GoogleError, SCOPE_READ, SCOPE_WRITE } from './sheets.js';
 import { planData, hasHints, TABS, OPTIONAL_TABS } from './plan.js';
 import { createGas, makeContext, writesToApi, dateToCellText, zoneOffsetMin, NotRead } from './gas.js';
@@ -38,6 +39,7 @@ const gas = createGas({ keepCache: false });
 const web = makeWeb(gas.globals, {});
 const headersSeen = {}; // sheet id -> { tab: its header row as last read }, starting from the schema
 const MAX_CALL_BYTES = 200000;
+const iconBytes = {};
 const SHEET_SETTINGS_MAX_AGE = 10 * 60e3;
 let sheetInfo = null; // { sheet, at, locale, timeZone }
 
@@ -121,6 +123,11 @@ export async function handle(request, env, cf) {
   const url = new URL(request.url), path = url.pathname, api = path.indexOf('/api/') === 0;
   const fail = (status, title, text) => (api ? json(status, { error: text.replace(/<[^>]+>/g, '') }) : html(status, notice(title, text)));
 
+  // The tab icon and the home-screen icon: only a logo, so it needs no check of its own.
+  if (Object.prototype.hasOwnProperty.call(ICONS, path) && (request.method === 'GET' || request.method === 'HEAD')) {
+    const bytes = iconBytes[path] || (iconBytes[path] = Uint8Array.from(atob(ICONS[path]), (c) => c.charCodeAt(0)));
+    return new Response(bytes, { status: 200, headers: { 'content-type': 'image/png', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' } });
+  }
   if (path !== '/' && !api) return html(404, notice('Not found', 'There is nothing at this address. <a href="/">Open the console</a>.'));
 
   let me;
