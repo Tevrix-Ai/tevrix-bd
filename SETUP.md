@@ -117,8 +117,8 @@ Google's menus change, so the names below may differ slightly.
    version of `Code.gs` that has it is live, open the Sheet as the BD account and use **Tevrix BD → Install
    triggers** once more. It replaces the existing timers and adds the new one. The timer runs about 1,440
    times a day and each run takes a second or two, well inside a Workspace account's daily limit for timers.
-8. **Switching the buttons on.** The console is deployed read-only. After it has been checked against a copy
-   of the Sheet, set `ALLOW_WRITES = "true"` in `worker/wrangler.toml` and deploy again.
+8. **The buttons are on** (`ALLOW_WRITES = "true"` in `worker/wrangler.toml`, since 17 Dec 2026, after a check
+   against a copy of the Sheet). To make the console read-only again, set it to `"false"` and push to `main`.
 9. **Automatic deploys (GitHub → Cloudflare).** Once this is set up, every change to the console on `main`
    goes live on Cloudflare by itself: the `deploy worker` workflow runs the tests, deploys, and then checks
    that the console still turns away anyone who is not signed in. Do this once:
