@@ -38,9 +38,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      # Wrangler needs Node 22.19 or newer. (tests.yml runs the same tests on Node 20 as well.)
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Tests (nothing is deployed if these fail)
         run: |
           node tests/js/test_run_requests.js
