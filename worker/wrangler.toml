@@ -1,0 +1,31 @@
+# The BD console on Cloudflare Workers (free plan). See worker/README.md.
+name = "tevrix-bd-console"
+main = "src/index.js"
+compatibility_date = "2026-06-01"
+workers_dev = true
+# The Cloudflare account (Business@tevrixai.com's Account). Not a secret; it tells a deploy from GitHub where to go.
+account_id = "c6ed2b73725b2bdcd971bc58d8633a03"
+
+# Puts Web.gs and Dashboard.html from apps-script/ into dist/ before every deploy.
+[build]
+command = "node build.mjs"
+
+[vars]
+# The Google Sheet "Tevrix BD - Outreach" (the same id as sheet_id in config/search.yaml).
+SHEET_ID = "1cDZcswzXjaxnZSlheKE-OulPlAy2Yzj3sPAlrv-qM7k"
+# Cloudflare Access. If either is emptied, the Worker answers "Sign-in is not set up" to everyone.
+# ACCESS_TEAM: the team name from Zero Trust (the part before .cloudflareaccess.com).
+# ACCESS_AUD:  the Application Audience (AUD) tag of the Access application that covers this Worker.
+ACCESS_TEAM = "tevrixai"
+ACCESS_AUD = "3bc2d4d291dcbdc0e30997a6fd278072dfc415406a3c5a3dc0afdd0142912f04"
+
+# "true" switches on the buttons that change the Sheet. Anything else keeps the console read-only, and the
+# Worker then asks Google for read access only. Leave it "false" until the new console has been checked
+# against a copy of the real Sheet.
+ALLOW_WRITES = "false"
+# The address the Apps Script console runs as (the BD account). Only used to pick a mailbox when the
+# MAILBOXES setting is empty. Optional.
+BD_ACCOUNT = ""
+
+# One secret, never written in this file or anywhere in the repo:
+#   GOOGLE_SERVICE_ACCOUNT_JSON   the service account's key file, stored with `wrangler secret put`

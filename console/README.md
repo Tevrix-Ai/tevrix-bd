@@ -41,7 +41,7 @@ Safety built in:
    - Who has access: **Anyone within tevrixai.com**
 7. Authorise when asked, then open the web app URL. Bookmark it, and add it to your phone's home screen.
 
-After a code change, use Deploy → Manage deployments → Edit → New version. Doing it this way keeps the URL the same.
+This first install is done. Code changes now go live by themselves: every push to `apps-script/` on `main` runs the `deploy apps script` workflow, which uploads the files and moves this deployment to a new version, so the URL stays the same (see SETUP.md, "Automatic deploys"). By hand, the equivalent is Deploy → Manage deployments → Edit → New version.
 
 ## Who can open it
 
@@ -53,16 +53,18 @@ Everyone else sees a "No access" page. People outside tevrixai.com cannot reach 
 
 ## The Run buttons
 
-The Run buttons call the automation's own functions in `Code.gs`. These are the same functions the timers run:
+The Run buttons call the automation's own functions in `Code.gs`. `sendNow` and `checkNow` are the Sheet menu's versions of the timers' `sendTick` and `checkTick`: the same work, and `sendNow` ignores the send window while TEST_MODE is on.
 
 | Button | Function it looks for |
 |---|---|
 | Find leads | `dispatchIntake` |
-| Send due emails | `sendTick` |
-| Check replies | `checkTick` |
+| Send due emails | `sendNow` |
+| Check replies | `checkNow` |
 | Send a test email | `sendTestEmail` |
 
-If your `Code.gs` uses other names, change them in `UI_RUN` at the top of `Web.gs`. A button whose function is missing says "Not installed" and does nothing. If the function returns `{ message: '...' }`, that text shows in the console.
+The console on Cloudflare (`worker/`) cannot call `Code.gs`. There, a Run button adds a `run_request` row to the Log, and `runRequestTick` in `Code.gs`, on a one-minute timer, runs the same function and logs `run_done` with the same message. So a step starts within a minute instead of at once. The timer exists once someone has used **Tevrix BD → Install triggers** in the Sheet after this version of `Code.gs` went live.
+
+If your `Code.gs` uses other names, change them in `UI_RUN` at the top of `Web.gs` and in `RUN_STEPS` in `Code.gs` (a test checks that the two match). A button whose function is missing says "Not installed" and does nothing. If the function returns `{ message: '...' }`, that text shows in the console; otherwise the console reads the Log rows the run wrote and says what happened (emails sent, replies, bounces, and whether the bounce brake paused sending or held new addresses).
 
 ## How it fits with Code.gs
 
@@ -81,6 +83,6 @@ apps-script/Dashboard.html    the console: one file, no libraries, light and dar
 apps-script/appsscript.json   manifest with the webapp block
 preview/                      a fake Apps Script, sample data, and stand-ins for Code.gs, used by the preview and tests
 build_preview.py              builds dist/preview.html: the real Web.gs and Dashboard.html running on sample data
-tests/test_server.js          22 server tests: node tests/test_server.js
+tests/test_server.js          server tests: node tests/test_server.js
 tests/ui_test.js              browser checks on desktop and phone, light and dark, and on an empty Sheet: node tests/ui_test.js
 ```

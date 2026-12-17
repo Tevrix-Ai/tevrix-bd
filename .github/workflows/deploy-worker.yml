@@ -1,0 +1,90 @@
+# Puts the console on Cloudflare live whenever its code changes on main. The console page and Web.gs
+# are the same files the Apps Script console uses (deploy-apps-script.yml uploads those), so one
+# change updates both consoles. Tests run first; nothing is deployed if they fail.
+#
+# One-time setup (see SETUP.md, "The console on Cloudflare"):
+#   1. Cloudflare dashboard > My Profile > API Tokens > Create Token > "Edit Cloudflare Workers"
+#   2. copy the token into the repo secret CLOUDFLARE_API_TOKEN
+# Until the secret exists this workflow runs the tests and stops with a notice.
+# The Google key is not here and never needs to be: it stays in Cloudflare, and a deploy keeps it.
+name: deploy worker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "worker/**"
+      - "apps-script/Web.gs"
+      - "apps-script/Dashboard.html"
+      - "apps-script/Code.gs"        # the Worker carries the sender's country tables from it
+      - "schema/headers.json"
+      - ".github/workflows/deploy-worker.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-worker
+  cancel-in-progress: false
+
+env:
+  CONSOLE_URL: https://tevrix-bd-console.tevrix.workers.dev
+  WRANGLER_VERSION: "4.173.1"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Tests (nothing is deployed if these fail)
+        run: |
+          node tests/js/test_run_requests.js
+          (cd console && node tests/test_server.js)
+          cd worker
+          node tests/test_gas.mjs
+          node tests/test_worker.mjs
+          node tests/test_calls.mjs
+
+      - name: Check the Cloudflare token
+        id: secret
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN is not set, so nothing was deployed. See SETUP.md, 'The console on Cloudflare'."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy
+        if: steps.secret.outputs.ready == 'true'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_SEND_METRICS: "false"
+        run: npx --yes "wrangler@$WRANGLER_VERSION" deploy
+
+      # The console must never answer a stranger. After every deploy, ask for the page and the data with no
+      # sign-in and with a made-up one: both must be sent to the sign-in page or refused, never served.
+      - name: Check the door is still locked
+        if: steps.secret.outputs.ready == 'true'
+        run: |
+          sleep 15
+          fail=0
+          for path in "/" "/api/data"; do
+            for token in "" "abc.def.ghi"; do
+              code="$(curl -s -m 20 -o /tmp/out -w '%{http_code}' -H "cf-access-jwt-assertion: $token" "$CONSOLE_URL$path")"
+              case "$code" in
+                302|401|403) echo "ok   $path -> $code" ;;
+                *) echo "::error::$CONSOLE_URL$path answered $code without a sign-in"; fail=1 ;;
+              esac
+              if grep -q -e 'valueRanges' -e 'id="previewBar"' /tmp/out; then echo "::error::$path served the console without a sign-in"; fail=1; fi
+            done
+          done
+          exit $fail

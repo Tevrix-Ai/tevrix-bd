@@ -77,3 +77,56 @@ If the workflow later fails with an authorisation error, the login has expired o
 If your Workspace admin blocks third-party apps, allow "clasp" (Google's Apps Script command-line tool) in
 *Admin → Security → API controls* first. Keep the repo private and only let founders merge to `main`, because
 anything merged there goes live.
+
+## The console on Cloudflare (optional, in testing)
+
+A faster copy of the BD console runs on Cloudflare's free plan (see `worker/README.md`). It is read-only for now
+and does not replace the Apps Script console yet. These are the steps only a person can do. Cloudflare's and
+Google's menus change, so the names below may differ slightly.
+
+1. **Cloudflare account.** Sign up at https://dash.cloudflare.com (free plan). Open *Zero Trust* once and pick
+   the free plan and a team name. Note the team name: it goes in `ACCESS_TEAM`. Cloudflare may ask for a card
+   here even though the plan is free.
+2. **A service account for the console.** In Google Cloud, project `tevrix-bd`: *IAM & Admin → Service
+   Accounts → Create*. Call it `bd-console`. Give it no project roles. Then share the Sheet *Tevrix BD —
+   Outreach* with its address as **Editor** (Viewer is enough until the buttons are switched on).
+   A separate account means the console's key opens this one Sheet and nothing else.
+3. **Its key.** On that service account: *Keys → Add key → Create new key → JSON*. A file downloads. If Google
+   says key creation is blocked by an organisation policy (`iam.disableServiceAccountKeyCreation`), an admin
+   has to allow it for this project first. Never paste the file into a chat or put it in the repo.
+4. **Deploy.** In the `worker` folder: `npx wrangler login`, then
+   `npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_JSON` (paste the file's contents when asked), then
+   `npx wrangler deploy`. Delete the key file from your computer afterwards.
+5. **Sign-in with Google, not a code by email.** People sign in with their own tevrixai.com Google account and
+   password, the one they already use for Gmail. Nobody makes a new password, and no code is emailed.
+   - In Google Cloud, project `tevrix-bd`: *APIs & Services → Credentials → Create credentials → OAuth client
+     ID → Web application*. Under *Authorised redirect URIs* add
+     `https://<team name>.cloudflareaccess.com/cdn-cgi/access/callback`. Note the client ID and client secret.
+     If asked to set up the consent screen first, choose **Internal**, so only tevrixai.com accounts can use it.
+   - In Zero Trust: *Settings → Authentication → Login methods → Add new → Google*. Paste the client ID and
+     secret there (into Cloudflare's page only, never into a chat or the repo). Use its *Test* button.
+   - In Zero Trust: *Access → Applications → Add an application → Self-hosted*, for the Worker's address. Add
+     one policy: allow emails ending in `@tevrixai.com`. Under login methods tick **Google** only and leave
+     *One-time PIN* off. Set *Session duration* to **1 month**, so people sign in about once a month per device.
+   - Copy the application's **AUD tag** into `ACCESS_AUD` in `worker/wrangler.toml`, with the team name in
+     `ACCESS_TEAM`, and deploy again. Until both are filled in, the console refuses everyone.
+6. **Who gets in.** In the Sheet's Settings tab, list every address that should open the console in
+   `DASHBOARD_USERS`, separated by commas. On Cloudflare this list is the only way in: being an editor of the
+   Sheet is not enough, as it is for the Apps Script console.
+7. **The Run buttons.** They work through a one-minute timer in the Apps Script (`runRequestTick`). Once the
+   version of `Code.gs` that has it is live, open the Sheet as the BD account and use **Tevrix BD → Install
+   triggers** once more. It replaces the existing timers and adds the new one. The timer runs about 1,440
+   times a day and each run takes a second or two, well inside a Workspace account's daily limit for timers.
+8. **Switching the buttons on.** The console is deployed read-only. After it has been checked against a copy
+   of the Sheet, set `ALLOW_WRITES = "true"` in `worker/wrangler.toml` and deploy again.
+9. **Automatic deploys (GitHub → Cloudflare).** Once this is set up, every change to the console on `main`
+   goes live on Cloudflare by itself: the `deploy worker` workflow runs the tests, deploys, and then checks
+   that the console still turns away anyone who is not signed in. Do this once:
+   - Cloudflare dashboard → *My Profile → API Tokens → Create Token* → the **Edit Cloudflare Workers**
+     template → limit it to the Business@tevrixai.com account → *Create Token*. Copy the token.
+   - GitHub → the tevrix-bd repo → *Settings → Secrets and variables → Actions → New repository secret*:
+     name `CLOUDFLARE_API_TOKEN`, value = the token. Never paste it into a chat or a file in the repo: it
+     lets its holder replace the console.
+   - GitHub → *Actions → deploy worker → Run workflow*. When it is green, the console runs the code in the repo.
+   Until the secret exists the workflow runs the tests and stops with a notice. The Google key is not part of
+   this: it stays in Cloudflare, and a deploy keeps it.

@@ -488,6 +488,30 @@ test('run buttons: message from the Log rows when Code.gs returns nothing', () =
   assert.match(c.uiRun('send').message, /Nothing was due/);
   vm.runInContext(`function checkNow() { lg('lock_busy', 'another run'); }`, c);
   assert.match(c.uiRun('replies').message, /already going/);
+  // The bounce brake's default action (hold_new) logs auto_hold; alert logs auto_alert.
+  vm.runInContext(`function checkNow() { lg('bounce', 'z@x.example'); lg('auto_hold', '2 bounces / 10 sends in 7 days (20%)'); }`, c);
+  assert.match(c.uiRun('replies').message, /on hold because of bounces .*2 bounces \/ 10 sends/);
+  vm.runInContext(`function checkNow() { lg('auto_alert', '2 bounces / 10 sends'); }`, c);
+  assert.match(c.uiRun('replies').message, /founders alerted, nothing stopped/);
+});
+
+test('approve: mailbox balancing counts sent_3 as active, like Code.gs', () => {
+  const c = boot();
+  const sh = sheet(c, 'Settings'), k = sh.data.findIndex((x) => x[0] === 'MAILBOXES');
+  sh.data[k][1] = 'a@tevrix.example, b@tevrix.example';
+  const out = sheet(c, 'Outreach'), h = out.data[0], st = h.indexOf('stage'), mb = h.indexOf('mailbox');
+  // a@ has 2 sequences in their last step; b@ has 1 first email out. b@ is the less loaded one.
+  let a = 2, b = 1;
+  out.data.forEach((r, i) => {
+    if (i === 0) return;
+    if (r[st] === 'sent_3' && a > 0) { r[mb] = 'a@tevrix.example'; a--; }
+    else if (r[st] === 'sent_1' && b > 0) { r[mb] = 'b@tevrix.example'; b--; }
+    else if (['approved', 'sent_1', 'sent_2', 'sent_3'].indexOf(r[st]) !== -1) r[mb] = 'someone-else@tevrix.example';
+  });
+  const o = firstWhere(c, (x) => x.stage === 'drafted' && x.email_status === 'safe' && x.email && x.email_source === 'published');
+  const r = out.data.findIndex((x) => x[h.indexOf('lead_id')] === o.lead_id);
+  out.data[r][mb] = '';
+  assert.strictEqual(c.uiDecide(o.lead_id, 'approve').mailbox, 'b@tevrix.example');
 });
 
 test('approve: Code.gs country rules and an existing mailbox are respected', () => {

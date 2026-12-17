@@ -64,6 +64,20 @@ Researched 8 Nov 2026 from hireminds.tevrixai.com and the public sources listed 
   > Hi Claire, Harbour Recruitment looks busy on hospitality roles in Auckland. On volume desks the first-round calls eat consultant time that is hard to bill for. HireMinds runs a short voice interview with every applicant, scores them on one rubric, and gives you transcripts you can share with the client alongside the shortlist. We're giving a few agencies a free beta month. Worth trying on one desk?
 - approved: no
 
+## Names in the Sheet
+Until these angles are approved, the morning research uses the provisional list in `claude/research_prompt.md` (ANGLES) and writes its name into the `angle` column. How the two line up:
+
+| Here | `angle` value |
+|---|---|
+| Angle 1, volume screening | `volume`; in India also `walk_in` (walk-in drives) and `plant_hiring` (factories) |
+| Angle 2, speed to shortlist | `general` |
+| Angle 3, fair and explainable | no value of its own yet (drafts use `general`) |
+| Angle 4, recruiter bandwidth | `recruiter_hire` |
+| Angle 5, agency cost per placement | `agency` |
+| — | `startup` (YC and Hacker News leads), `partner` (commission-agent outreach, not HireMinds) |
+
+The samples below predate the framing and link rules in `research_prompt.md` (open with the fact itself, one bold HireMinds sentence with hireminds.tevrixai.com): read them for the argument, not the wording.
+
 ## How Claude picks an angle (once approved)
 - Agency segment → angle 5.
 - Hiring a recruiter / TA / HR role → angle 4.

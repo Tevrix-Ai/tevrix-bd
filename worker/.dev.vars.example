@@ -1,0 +1,6 @@
+# For `npx wrangler dev` on this computer only. Copy to .dev.vars (which git ignores) and fill in.
+# DEV_USER stands in for the Cloudflare Access sign-in. The Worker honours it only on localhost,
+# and only when ACCESS_TEAM and ACCESS_AUD are both empty.
+DEV_USER=you@tevrixai.com
+# The whole key file on one line. Never commit it.
+GOOGLE_SERVICE_ACCOUNT_JSON=

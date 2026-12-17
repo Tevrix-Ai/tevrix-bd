@@ -25,4 +25,8 @@ jobs:
       - run: python -m pytest -q
       - run: node tests/js/test_bounces.js
       - run: node tests/js/test_email_format.js
+      - run: node tests/js/test_run_requests.js
       - run: cd console && node tests/test_server.js
+      - run: cd worker && node tests/test_gas.mjs
+      - run: cd worker && node tests/test_worker.mjs
+      - run: cd worker && node tests/test_calls.mjs

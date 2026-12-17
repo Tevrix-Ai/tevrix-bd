@@ -1,0 +1,12 @@
+{
+  "name": "tevrix-bd-console-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node tests/test_gas.mjs && node tests/test_worker.mjs && node tests/test_calls.mjs",
+    "dev": "node tests/dev_server.mjs",
+    "bench": "node tests/bench.mjs",
+    "bench:worker": "node tests/bench_worker.mjs"
+  }
+}
