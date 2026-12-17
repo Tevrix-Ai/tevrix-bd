@@ -67,6 +67,22 @@ test('page: a signed-in person on the list gets the console', async () => {
   assert.strictEqual(s.google.state.scope, 'https://www.googleapis.com/auth/spreadsheets.readonly', 'step 2 asks Google for read access only');
 });
 
+test('the tab icon is served, and the page points at it', async () => {
+  const s = setup();
+  const page = await (await s.ask('/')).text();
+  assert.ok(page.indexOf('<link rel="icon" type="image/png" href="/icon.png">') !== -1 && page.indexOf('rel="apple-touch-icon"') !== -1);
+  for (const path of ['/icon.png', '/favicon.ico', '/apple-touch-icon.png']) {
+    const res = await s.ask(path);
+    assert.strictEqual(res.status, 200, path);
+    assert.strictEqual(res.headers.get('content-type'), 'image/png');
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    assert.deepStrictEqual(Array.from(bytes.slice(0, 8)), [137, 80, 78, 71, 13, 10, 26, 10], path + ' is a PNG');
+    assert.ok(bytes.length > 3000 && bytes.length < 60000, path + ': ' + bytes.length + ' bytes');
+  }
+  assert.strictEqual((await s.ask('/icon.png', { method: 'POST' })).status, 404);
+  assert.strictEqual((await s.ask('/icon.jpg')).status, 404);
+});
+
 test('sign-in: no token, a forged token or the wrong application is refused', async () => {
   const s = setup(), g = s.google, now = Math.floor(Date.now() / 1000);
   const bad = {
