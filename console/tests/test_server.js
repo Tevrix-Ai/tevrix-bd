@@ -110,6 +110,49 @@ test('approve: saves edits, sets stage, mailbox, time and logs', () => {
   assert.throws(() => c.uiDecide(o.lead_id, 'approve'), /already marked "approved"/);
 });
 
+// approved_text, judged by the sender's own code: which parts of the row does Code.gs think have changed?
+const SENDER = (() => {
+  const x = vm.createContext({ console });
+  vm.runInContext(read('../apps-script/Code.gs'), x);
+  return x;
+})();
+function changedParts(row) {
+  const t = { has: () => true, get: (r, k) => row[k], set: () => { throw new Error('the row was not stamped'); } };
+  return plain(SENDER.changedSinceApproval_(t, 2, SENDER.PRINT_FIELDS));
+}
+function bootStamped() {
+  const c = boot();
+  c.PRINT_FIELDS = SENDER.PRINT_FIELDS; c.TEXT_PRINT = SENDER.TEXT_PRINT;
+  return c;
+}
+
+test('approve stamps the text the sender will check, edits re-stamp, undo clears it', () => {
+  const c = bootStamped();
+  const id = firstWhere(c, (x) => x.company === 'Northwind Freight').lead_id;
+  const now = () => rowOf(c, 'Outreach', id);
+  c.uiDecide(id, 'approve', { subject: 'New subject line' });
+  assert.deepStrictEqual(changedParts(now()), [], 'approved as it stands, with the edit made while approving');
+  c.uiSaveDraft(id, { follow_up_1: 'A better follow-up.' });
+  assert.deepStrictEqual(changedParts(now()), [], 'an edit in the console approves the new text');
+  const d = sheet(c, 'Outreach').data, h = d[0], r = d.find((x) => x[h.indexOf('lead_id')] === id);
+  r[h.indexOf('follow_up_2')] = 'Changed behind the console.';
+  c.uiSaveDraft(id, { follow_up_1: 'Better still.' });
+  assert.deepStrictEqual(changedParts(now()), ['follow_up_2'], 'editing one part does not approve a change to another');
+  c.uiUndo(id);
+  assert.strictEqual(now().approved_text, '');
+});
+
+test('a draft that is only saved is not stamped, and a Sheet without the column still works', () => {
+  const c = bootStamped();
+  const id = firstWhere(c, (x) => x.company === 'Northwind Freight').lead_id;
+  c.uiSaveDraft(id, { subject: 'Only saved' });
+  assert.ok(!rowOf(c, 'Outreach', id).approved_text);
+  const d = sheet(c, 'Outreach').data, k = d[0].indexOf('approved_text');
+  d.forEach((x) => x.splice(k, 1));
+  assert.strictEqual(c.uiDecide(id, 'approve').stage, 'approved');
+  assert.strictEqual(c.uiUndo(id).stage, 'drafted');
+});
+
 test('approve is refused for risky, missing and do-not-contact addresses', () => {
   const c = boot();
   const risky = firstWhere(c, (x) => x.company === 'Brightpath Learning');

@@ -108,6 +108,19 @@ test('approve: same cells, and only three columns plus the one row are read', as
   assert.deepStrictEqual(r.written.slice(-1), ['Log +1']);
 });
 
+test('approved text: stamped, re-stamped on edit and cleared on undo, with the same fingerprints', async () => {
+  const s = setup(), d = s.pick(drafted);
+  const cell = () => s.api.Outreach[s.row('Outreach', d.lead_id) - 1][s.api.Outreach[0].indexOf('approved_text')] || '';
+  await same(s, 'uiDecide', [d.lead_id, 'approve']);
+  const first = cell();
+  assert.match(first, /^email:\w+ subject:\w+ email_1:\w+ follow_up_1:\w+ follow_up_2:\w+$/);
+  await same(s, 'uiSaveDraft', [d.lead_id, { email_1: 'Hi,\n\nNew text \u2013 with a dash and \u00a3.' }]);
+  assert.notStrictEqual(cell(), first);
+  assert.strictEqual(cell().split(' ').filter((p, i) => p !== first.split(' ')[i]).length, 1, 'only the edited part');
+  await same(s, 'uiUndo', [d.lead_id]);
+  assert.strictEqual(cell(), '');
+});
+
 test('approve: no row hint, or a wrong one, costs a second read and gives the same result', async () => {
   for (const hint of [undefined, { Outreach: 3 }, { Outreach: 'x' }, { Outreach: 999999 }]) {
     const s = setup(), d = s.pick((o) => drafted(o) && o.country === 'UK');

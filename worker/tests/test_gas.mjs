@@ -92,7 +92,7 @@ test('access: someone not on the list is refused', async () => {
 });
 
 test('approve: same answer, and the writes come out as Sheets API ranges', async () => {
-  const fake = bootFake(USER);
+  const fake = bootFake(USER, { codeTables: true });
   const api = sampleApi(fake); // taken before the fake is changed
   const state = fake.uiGetState();
   const draft = plain(state.outreach).find((o) => o.stage === 'drafted' && o.email && o.email_status === 'safe');
@@ -111,7 +111,9 @@ test('approve: same answer, and the writes come out as Sheets API ranges', async
   assert.deepStrictEqual(byRange[cell('stage')], [['approved']]);
   assert.match(byRange[cell('decided_at')][0][0], /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/, 'a date goes out as text the Sheet reads as a date');
   assert.strictEqual(byRange[cell('mailbox')][0][0], want.mailbox);
-  assert.strictEqual(out.data.length, 4, 'four cells, nothing else');
+  assert.strictEqual(byRange[cell('approved_text')][0][0], want.approved_text);
+  assert.match(want.approved_text, /^email:\w+ subject:\w+ /);
+  assert.strictEqual(out.data.length, 5, 'five cells, nothing else');
   assert.strictEqual(out.appends.length, 1, 'one Log row, appended by the Sheets API');
   assert.strictEqual(out.appends[0].range, "'Log'!A1");
   assert.deepStrictEqual(out.appends[0].values[0].slice(1), [USER, 'approve', draft.lead_id, draft.company]);

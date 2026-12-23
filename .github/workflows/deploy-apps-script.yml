@@ -55,6 +55,7 @@ jobs:
           node tests/js/test_deploy_login.js
           node tests/js/test_run_requests.js
           node tests/js/test_replies.js
+          node tests/js/test_approved_text.js
           (cd console && node tests/test_server.js)
 
       - name: Check the login secret

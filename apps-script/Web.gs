@@ -354,7 +354,24 @@ function uiApplyEdits_(t, i, edits) {
     uiSet_(t, i, k, v);
     changed.push(k);
   });
+  // A row that is already approved: saving an edit here approves the new text, for the edited parts only.
+  if (uiStr_(uiGet_(t, i, 'approved_text'))) uiStampApproval_(t, i, changed);
   return changed;
+}
+
+/**
+ * Write the fingerprint the sender checks before every email (Code.gs, "approved text"). only = just these fields;
+ * the others keep theirs, so an edit to one part cannot hide a change someone else made to another.
+ */
+function uiStampApproval_(t, i, only) {
+  if (t.col.approved_text === undefined || typeof TEXT_PRINT === 'undefined') return;
+  var now = {};
+  uiStr_(uiGet_(t, i, 'approved_text')).split(/\s+/).forEach(function (p) { var k = p.indexOf(':'); if (k > 0) now[p.slice(0, k)] = p; });
+  PRINT_FIELDS.forEach(function (f) {
+    if (!only || only.indexOf(f) !== -1) now[f] = f + ':' + TEXT_PRINT(f, uiGet_(t, i, f));
+  });
+  var v = PRINT_FIELDS.map(function (f) { return now[f]; }).filter(Boolean).join(' ');
+  if (v !== uiStr_(uiGet_(t, i, 'approved_text'))) uiSet_(t, i, 'approved_text', v);
 }
 
 // ---------------------------------------------------------------- read
@@ -588,6 +605,7 @@ function uiDecide(leadId, decision, edits, reason) {
       uiSet_(t, i, 'decision', 'approve');
       uiSet_(t, i, 'stage', 'approved');
       uiSet_(t, i, 'decided_at', new Date());
+      uiStampApproval_(t, i);
       // Same as onEdit in Code.gs: keep a mailbox that is already set.
       if (!uiStr_(uiGet_(t, i, 'mailbox'))) uiSet_(t, i, 'mailbox', uiPickMailbox_(t));
     } else if (decision === 'skip') {
@@ -618,6 +636,7 @@ function uiUndo(leadId) {
     uiSet_(t, i, 'stage', 'drafted');
     uiSet_(t, i, 'decided_at', '');
     uiSet_(t, i, 'mailbox', '');
+    if (t.col.approved_text !== undefined) uiSet_(t, i, 'approved_text', '');
     if (t.col.skip_reason !== undefined) uiSet_(t, i, 'skip_reason', '');
     uiLog_(me, 'undo', leadId, uiStr_(uiGet_(t, i, 'company')));
     var o = uiObj_(t, i); o._full = true;
@@ -972,6 +991,8 @@ function uiRunSummary_(action, sh, start) {
     if (c('cap_reached')) msg += ' Today\'s cap is used up.';
     if (c('address_blocked')) msg += ' ' + many(c('address_blocked'), 'draft was', 'drafts were') +
       ' sent back to Review because the address could not be proven: see the note on the draft.';
+    if (c('text_changed')) msg += ' ' + many(c('text_changed'), 'email was', 'emails were') +
+      ' held back because the text changed after approval: see the note on the lead.';
     if (String(s.NEW_EMAILS_HELD).toUpperCase() === 'TRUE' || s.NEW_EMAILS_HELD === true) {
       msg += ' First emails to new addresses are on hold after bounces (NEW_EMAILS_HELD); follow-ups still go.';
     }

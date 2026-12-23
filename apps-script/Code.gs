@@ -20,7 +20,7 @@ var HEADERS = {
     'fit_reason', 'reviewer_notes', 'lead_id', 'mailbox', 'decided_at', 'thread_id', 'message_id', 'sent_1_at',
     'sent_2_at', 'sent_3_at', 'replied_at', 'reply_label', 'reply_text', 'reply_draft', 'reply_decision',
     'reply_sent_at', 'bounced_at', 'cio_synced_at', 'skip_reason', 'original_email',
-    'email_source', 'email_proof', 'verify_result', 'bounce_type'],
+    'email_source', 'email_proof', 'verify_result', 'bounce_type', 'approved_text'],
   'Leads': ['lead_id', 'found_at', 'source', 'segment', 'company', 'domain', 'website', 'country', 'company_size',
     'open_roles', 'roles_sample', 'signal', 'job_urls', 'ceo_name', 'contact_name', 'contact_title', 'email',
     'email_source', 'email_status', 'pattern', 'people_found', 'status', 'notes'],
@@ -47,6 +47,19 @@ var COUNTRY_TZ = {
 var US_COUNTRIES = ['united states', 'us', 'usa'];
 // Opt-in EU countries are emailed by hand only.
 var NO_AUTO_SEND = ['germany', 'de', 'austria', 'at', 'netherlands', 'nl', 'the netherlands'];
+
+// The parts of a row a founder approves, and a short fingerprint of one part. Web.gs uses both too (the console on
+// Cloudflare copies them from here), so each must stay one statement ending in ";" at the end of a line. The Sheet may
+// change line ends, outer spaces and a leading apostrophe by itself, so those do not count as a change.
+var PRINT_FIELDS = ['email', 'subject', 'email_1', 'follow_up_1', 'follow_up_2'];
+var TEXT_PRINT = function (field, value) {
+  var s = String(value === null || value === undefined ? '' : value).replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim().replace(/^'/, ''), a = 0xdeadbeef, b = 0x41c6ce57
+  if (field === 'email') s = s.toLowerCase()
+  for (var i = 0; i < s.length; i++) { a = Math.imul(a ^ s.charCodeAt(i), 2654435761); b = Math.imul(b ^ s.charCodeAt(i), 1597334677) }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36)
+};
 
 var ACTIVE_STAGES = ['approved', 'sent_1', 'sent_2', 'sent_3'];
 var WATCH_STAGES = ['sent_1', 'sent_2', 'sent_3', 'finished'];
@@ -96,6 +109,7 @@ function applyDecision_(t, r, S) {
   if (decision === 'approve' && stage !== 'approved') {
     t.set(r, 'stage', 'approved');
     t.set(r, 'decided_at', new Date());
+    stampApproval_(t, r);
     if (!t.get(r, 'mailbox')) t.set(r, 'mailbox', leastLoadedMailbox_(t, S));
     if (String(t.get(r, 'email_status')) !== 'safe') {
       note_(t, r, 'Will not send: email_status is "' + t.get(r, 'email_status') + '" (only safe sends).');
@@ -316,6 +330,10 @@ function sendSequence_(t, r, kind, S, dnc, testMode, ignoreWindow) {
 
   var subject = String(t.get(r, 'subject')).trim();
   var threadId = String(t.get(r, 'thread_id'));
+  var part = { first: 'email_1', fu1: 'follow_up_1', fu2: 'follow_up_2' }[kind];
+  var changed = changedSinceApproval_(t, r, ['email', 'subject', part]);
+  if (changed.length && kind === 'first') return backToReview_(t, r, changedNote_(changed), 'text_changed');
+  if (changed.length) return holdFollowUp_(t, r, changed);
   var body, next, stamp;
   if (kind === 'first') {
     body = t.get(r, 'email_1'); next = 'sent_1'; stamp = 'sent_1_at';
@@ -357,6 +375,50 @@ function sendSequence_(t, r, kind, S, dnc, testMode, ignoreWindow) {
   t.set(r, 'stage', next);
   log_('sent_' + kind, lid, (testMode ? '[TEST to ' + S.TEST_RECIPIENT + '] ' : '') + email + ' | ' + subject);
   return true;
+}
+
+// ------------------------------------------------------------------ approved text
+//
+// approved_text holds a fingerprint of each part as the founder approved it: "email:1ab2 subject:9xk ...". The sender
+// compares before every email and does not send a part that has changed since. Edits in the console count as approval
+// of the new text, so they update it. Rows approved before this existed have none: they are stamped on their next send.
+
+function readPrints_(v) {
+  var out = {};
+  String(v || '').split(/\s+/).forEach(function (p) {
+    var k = p.indexOf(':');
+    if (k > 0) out[p.slice(0, k)] = p.slice(k + 1);
+  });
+  return out;
+}
+
+function stampApproval_(t, r) {
+  if (!t.has('approved_text')) return;
+  t.set(r, 'approved_text', PRINT_FIELDS.map(function (f) { return f + ':' + TEXT_PRINT(f, t.get(r, f)); }).join(' '));
+}
+
+/** Which of these fields no longer match what was approved. */
+function changedSinceApproval_(t, r, fields) {
+  if (!t.has('approved_text')) return [];
+  if (!String(t.get(r, 'approved_text')).trim()) { stampApproval_(t, r); return []; }
+  var was = readPrints_(t.get(r, 'approved_text'));
+  return fields.filter(function (f) { return was[f] !== TEXT_PRINT(f, t.get(r, f)); });
+}
+
+function changedNote_(changed) {
+  return 'the ' + changed.map(function (f) { return f === 'email' ? 'address' : f.replace(/_/g, ' '); }).join(' and ') +
+    ' changed after approval. Read it again and approve it if it is right.';
+}
+
+/** The first email is out, so the row cannot go back to Review: hold this follow-up and tell a founder once. */
+function holdFollowUp_(t, r, changed) {
+  var why = 'FOLLOW-UP HELD: ' + changedNote_(changed).replace(/ Read it.*$/, '') +
+    ' Edit and save it in the console to approve it, or clear approved_text in the Sheet to send it as it is.';
+  if (String(t.get(r, 'reviewer_notes')).indexOf(why) >= 0) return false;
+  note_(t, r, why);
+  log_('text_changed', t.get(r, 'lead_id'), 'follow-up held: ' + changed.join(', '));
+  alert_('Follow-up held: ' + t.get(r, 'company'), why + '\n\nOpen the Sheet: ' + SpreadsheetApp.getActive().getUrl());
+  return false;
 }
 
 /** An approved reply in an existing thread, or the founder's standard answer to an interested lead. */
@@ -777,11 +839,12 @@ function zeroBounce_(email, key) {
 }
 
 /** Send a draft back to Review (decision cleared) with the reason on top of its notes. */
-function backToReview_(t, r, why) {
+function backToReview_(t, r, why, action) {
   t.set(r, 'decision', '');
   t.set(r, 'stage', 'drafted');
+  if (t.has('approved_text')) t.set(r, 'approved_text', '');
   note_(t, r, 'NOT SENT: ' + why);
-  log_('address_blocked', t.get(r, 'lead_id'), String(t.get(r, 'email')) + ': ' + why);
+  log_(action || 'address_blocked', t.get(r, 'lead_id'), String(t.get(r, 'email')) + ': ' + why);
   return false;
 }
 
