@@ -249,22 +249,28 @@ function runSends_(manual) {
       if (mine(r)) queue.push({ r: r, kind: 'reply', p: 0 });
       continue;
     }
+    // An interested lead Claude marked for the standard answer: goes out without a click, if that is switched on.
+    if (truthy_(S.STANDARD_REPLY_ON) && stage === 'replied' && isStandardMark_(t.get(r, 'reply_draft')) &&
+        !t.get(r, 'reply_sent_at') && !String(t.get(r, 'reply_decision')).trim()) {
+      if (mine(r)) queue.push({ r: r, kind: 'reply', p: 0 });
+      continue;
+    }
     if (ACTIVE_STAGES.indexOf(stage) < 0 || !mine(r)) continue;
     var sent1 = date_(t.get(r, 'sent_1_at'));
     var days = sent1 ? (now - sent1) / 86400000 : 0;
     if (stage === 'approved' && String(t.get(r, 'decision')) === 'approve' && !sent1) {
-      if (!truthy_(S.NEW_EMAILS_HELD)) queue.push({ r: r, kind: 'first', p: 1 }); // the bounce brake holds new addresses
+      if (!truthy_(S.NEW_EMAILS_HELD)) queue.push({ r: r, kind: 'first', p: 2, days: 0 }); // the bounce brake holds new addresses
     } else if (stage === 'sent_1' && days >= num_(S.FOLLOWUP_1_AFTER_DAYS, 4)) {
-      queue.push({ r: r, kind: 'fu1', p: 2 });
+      queue.push({ r: r, kind: 'fu1', p: 1, days: days });
     } else if (stage === 'sent_2' && days >= num_(S.FOLLOWUP_2_AFTER_DAYS, 10)) {
-      queue.push({ r: r, kind: 'fu2', p: 3 });
+      queue.push({ r: r, kind: 'fu2', p: 1, days: days });
     }
     if (/^sent_/.test(stage) && days >= num_(S.FINISH_AFTER_DAYS, 15)) {
       t.set(r, 'stage', 'finished');
       log_('finished', t.get(r, 'lead_id'), 'no reply after ' + Math.floor(days) + ' days');
     }
   }
-  queue.sort(function (a, b) { return a.p - b.p || a.r - b.r; });
+  queue.sort(queueOrder_);
 
   var sentThisRun = 0;
   for (var i = 0; i < queue.length && sentThisRun < maxRun; i++) {
@@ -284,6 +290,13 @@ function runSends_(manual) {
     }
   }
 }
+
+/**
+ * Answers first, then follow-ups, then first emails to new companies. New emails used to go before follow-ups, so on
+ * days that hit the cap follow-ups waited and rows were closed on day 15 without them. Among follow-ups, the company
+ * first written to longest ago goes first, because its row closes soonest.
+ */
+function queueOrder_(a, b) { return a.p - b.p || (b.days || 0) - (a.days || 0) || a.r - b.r; }
 
 /** First email or a follow-up. Returns true if an email went out. */
 function sendSequence_(t, r, kind, S, dnc, testMode, ignoreWindow) {
@@ -346,20 +359,33 @@ function sendSequence_(t, r, kind, S, dnc, testMode, ignoreWindow) {
   return true;
 }
 
-/** An approved reply in an existing thread. */
+/** An approved reply in an existing thread, or the founder's standard answer to an interested lead. */
 function sendReply_(t, r, S, dnc, testMode) {
   var lid = t.get(r, 'lead_id');
   var threadId = String(t.get(r, 'thread_id'));
   var them = lastInbound_(threadId, S);
   var to = them ? them.from : String(t.get(r, 'email')).toLowerCase();
   if (isDnc_(to, dnc)) { t.set(r, 'reply_decision', ''); log_('dnc_block', lid, to); return false; }
+  var draft = String(t.get(r, 'reply_draft'));
+  var auto = String(t.get(r, 'reply_decision')) !== 'send'; // nobody pressed Send: only the standard answer may go
+  var standard = isStandardMark_(draft);
+  if (auto && !standard) return false;
+  if (standard) {
+    var std = standardReply_(t, r, S, them, auto);
+    if (!std.ok) {
+      note_(t, r, 'STANDARD REPLY NOT SENT: ' + std.why + ' Please answer this one yourself.');
+      if (!auto) t.set(r, 'reply_decision', '');
+      return false;
+    }
+    draft = std.text;
+  }
   var subject = String(t.get(r, 'subject'));
   subject = /^re:/i.test(subject) ? subject : 'Re: ' + subject;
   var res = sendRaw_({
     to: testMode ? S.TEST_RECIPIENT : to,
     subject: (testMode ? '[TEST] ' : '') + subject,
-    body: withSignature_(String(t.get(r, 'reply_draft')), S, true, String(t.get(r, 'angle'))),
-    html: htmlFor_(String(t.get(r, 'reply_draft')), S, true, String(t.get(r, 'angle'))),
+    body: withSignature_(draft, S, true, String(t.get(r, 'angle'))),
+    html: htmlFor_(draft, S, true, String(t.get(r, 'angle'))),
     S: S,
     threadId: threadId || null,
     inReplyTo: them ? them.messageId : String(t.get(r, 'message_id')),
@@ -367,8 +393,56 @@ function sendReply_(t, r, S, dnc, testMode) {
   });
   if (!threadId) t.set(r, 'thread_id', res.threadId);
   t.set(r, 'reply_sent_at', new Date());
-  log_('sent_reply', lid, (testMode ? '[TEST] ' : '') + to);
+  if (standard) t.set(r, 'reply_draft', draft); // the row shows what really went out
+  log_('sent_reply', lid, (testMode ? '[TEST] ' : '') + to + (standard ? ' (standard reply)' : ''));
+  if (auto) {
+    alert_('Interested: ' + t.get(r, 'company') + ' (' + to + ')',
+      t.get(r, 'company') + ' is interested. The standard reply with the booking link has just gone out.\n\nThey wrote:\n\n' +
+      String(t.get(r, 'reply_text')).slice(0, 600) + '\n\nOpen the Sheet: ' + SpreadsheetApp.getActive().getUrl());
+  }
   return true;
+}
+
+// ------------------------------------------------------------------ standard reply to interested leads
+//
+// The founder writes one answer in Settings STANDARD_REPLY (with {first_name} and {booking_link} in it) and switches
+// it on with STANDARD_REPLY_ON. Claude's reply task then puts STANDARD_MARK in reply_draft, instead of a draft, when a
+// lead is plainly interested and that answer covers everything they asked. The next send run swaps the mark for the
+// founder's text and sends it. Claude never writes a word that goes out without approval. Anything unusual waits for
+// a person, and a company gets it once: a later message starts with "[new reply]" and always waits.
+
+var STANDARD_MARK = '[standard reply]';
+
+function isStandardMark_(v) { return String(v || '').trim().toLowerCase() === STANDARD_MARK; }
+
+/** {ok: true, text} or {ok: false, why}. auto = nobody pressed Send, so the stricter checks apply. */
+function standardReply_(t, r, S, them, auto) {
+  var no = function (why) { return { ok: false, why: why }; };
+  var text = String(S.STANDARD_REPLY || '').trim(), link = String(S.BOOKING_LINK || '').trim();
+  if (!text) return no('STANDARD_REPLY is blank in Settings.');
+  if (!/^https:\/\/\S+$/i.test(link)) return no('BOOKING_LINK in Settings is blank or not an https link.');
+  if (text.indexOf('{booking_link}') < 0) return no('STANDARD_REPLY has no {booking_link} in it.');
+  if (String(t.get(r, 'angle')).trim().toLowerCase() === 'partner') return no('it is written for product leads, and this is a partner.');
+  if (auto) {
+    if (String(t.get(r, 'reply_label')).trim() !== 'interested') return no('the reply is not labelled interested.');
+    if (/^\[new reply\]/i.test(String(t.get(r, 'reply_text')))) return no('they have written more than once.');
+    if (!them) return no('their message was not found in Gmail.');
+    if (them.answered) return no('someone has already answered in Gmail.');
+    var read = date_(t.get(r, 'replied_at'));
+    if (!read || them.at > read.getTime() + 300000) return no('they have sent another message since.');
+  }
+  text = text.replace(/\{first_name\}/g, function () { return greetingName_(t.get(r, 'contact_name'), them && them.from); })
+    .replace(/\{booking_link\}/g, function () { return link; });
+  var left = text.match(/\{[a-z_ ]+\}/i);
+  if (left) return no('STANDARD_REPLY has ' + left[0] + ', which cannot be filled in.');
+  return { ok: true, text: text };
+}
+
+/** The contact's first name if their own address wrote back, else "there": a shared inbox is often someone else. */
+function greetingName_(contactName, from) {
+  var first = String(contactName || '').trim().split(/\s+/)[0] || '';
+  var local = String(from || '').split('@')[0].toLowerCase();
+  return first.length >= 3 && local.indexOf(first.toLowerCase()) >= 0 ? first : 'there';
 }
 
 /** The signature's parts, shared by the plain-text and HTML versions of an email. */
@@ -576,13 +650,15 @@ function inWindow_(tz, S) {
 //  1. proof: email_source is "published" (seen on the company's own site, page in email_proof) or "verified"
 //     (a verification service said valid). Finder guesses bounced 2 times out of 3 in the first week.
 //  2. the domain accepts email (MX record, via Google's public DNS).
-//  3. if a ZEROBOUNCE_API_KEY Script Property is set, the address is checked with ZeroBounce first.
+//  3. if a REOON_API_KEY or ZEROBOUNCE_API_KEY Script Property is set, that service checks the address. Only a clear
+//     "this address is dead" stops one published on the company's own site: checkers often cannot tell for shared
+//     inboxes (hr@, careers@). With both keys, ZeroBounce is asked only when Reoon has no answer.
 // A row that fails goes back to Review with the reason, so a founder can fix the address or skip the lead.
 // Follow-ups skip the gate: they go to an address that already accepted email 1.
 
 var EMAIL_RE = /^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
 var PROOF_SOURCES = ['published', 'verified'];
-var VERIFY_BLOCK = ['invalid', 'spamtrap', 'abuse', 'do_not_mail'];
+var VERIFY_BLOCK = ['invalid', 'disabled', 'disposable', 'spamtrap', 'abuse', 'do_not_mail'];
 
 function addressGate_(t, r, email, S, dnc) {
   if (!EMAIL_RE.test(email)) return { ok: false, why: '"' + email + '" is not a valid email address.' };
@@ -600,17 +676,20 @@ function addressGate_(t, r, email, S, dnc) {
   }
   var mx = mxCheck_(domain);
   if (mx === 'none') return { ok: false, why: domain + ' does not accept email (no mail server found).' };
-  var key = PropertiesService.getScriptProperties().getProperty('ZEROBOUNCE_API_KEY');
-  if (key) {
-    var v = zeroBounce_(email, key);
-    if (t.has('verify_result')) t.set(r, 'verify_result', v.status + (v.sub ? ' / ' + v.sub : '') + ' (' +
+  var v = verifyAddress_(email);
+  if (v) {
+    var said = v.status + (v.sub ? ' (' + v.sub + ')' : '');
+    if (t.has('verify_result')) t.set(r, 'verify_result', v.by + ': ' + said + ' (' +
       Utilities.formatDate(new Date(), IST, 'yyyy-MM-dd') + ')');
-    if (VERIFY_BLOCK.indexOf(v.status) >= 0) {
+    if (v.status === 'error') log_('verify_error', t.get(r, 'lead_id'), v.by + ': ' + v.sub);
+    // ZeroBounce files every info@ and hr@ under do_not_mail / role_based. That is a shared inbox, not a dead address.
+    var dead = VERIFY_BLOCK.indexOf(v.status) >= 0 && !/^role_based/.test(v.sub);
+    if (dead) {
       addDnc_(email, 'verifier: ' + v.status, 'address gate', dnc);
-      return { ok: false, why: 'ZeroBounce says ' + email + ' is ' + v.status + (v.sub ? ' (' + v.sub + ')' : '') + '. Find another address or skip.' };
+      return { ok: false, why: v.by + ' says ' + email + ' is ' + said + '. Find another address or skip.' };
     }
     if (v.status !== 'valid' && source !== 'published' && v.status !== 'error') {
-      return { ok: false, why: 'ZeroBounce could not confirm ' + email + ' (' + v.status + ') and it is not published on their site.' };
+      return { ok: false, why: v.by + ' could not confirm ' + email + ' (' + said + ') and it is not published on their site.' };
     }
   }
   return { ok: true };
@@ -647,16 +726,52 @@ function mxCheck_(domain) {
   return res;
 }
 
+/** {by, status, sub} from the first service that has an answer, or null when no key is set. */
+function verifyAddress_(email) {
+  var props = PropertiesService.getScriptProperties();
+  var reoonKey = props.getProperty('REOON_API_KEY'), zbKey = props.getProperty('ZEROBOUNCE_API_KEY');
+  var v = reoonKey ? reoon_(email, reoonKey) : null;
+  if (v && v.status !== 'error' && v.status !== 'unknown') return v;
+  if (!zbKey) return v;
+  var z = zeroBounce_(email, zbKey);
+  z.by = 'ZeroBounce';
+  return v && z.status === 'error' ? v : z;
+}
+
+var REOON_STATUSES = ['safe', 'invalid', 'disabled', 'disposable', 'inbox_full', 'catch_all', 'role_account', 'spamtrap', 'unknown'];
+
+/** Reoon's full check ("power" mode), which asks the mail server. It can take a minute; a timeout counts as an error. */
+function reoon_(email, key) {
+  try {
+    var resp = UrlFetchApp.fetch('https://emailverifier.reoon.com/api/v1/verify?email=' + encodeURIComponent(email) +
+      '&key=' + encodeURIComponent(key) + '&mode=power', { muteHttpExceptions: true });
+    var j = {};
+    try { j = JSON.parse(resp.getContentText()); } catch (e) { /* not JSON: reported below */ }
+    var status = String(j.status || '').toLowerCase();
+    if (REOON_STATUSES.indexOf(status) < 0) {
+      return { by: 'Reoon', status: 'error', sub: hideKey_(j.reason || j.message || 'HTTP ' + resp.getResponseCode(), key) };
+    }
+    return { by: 'Reoon', status: status === 'safe' ? 'valid' : status, sub: '' };
+  } catch (err) {
+    return { by: 'Reoon', status: 'error', sub: hideKey_(err, key) };
+  }
+}
+
+/** An error message fit for the Sheet: the services take their key in the web address, and errors can quote it. */
+function hideKey_(err, key) {
+  return String(err).split(encodeURIComponent(key)).join('***').split(key).join('***').slice(0, 80);
+}
+
 function zeroBounce_(email, key) {
   try {
     var resp = UrlFetchApp.fetch('https://api.zerobounce.net/v2/validate?api_key=' + encodeURIComponent(key) +
       '&email=' + encodeURIComponent(email) + '&ip_address=', { muteHttpExceptions: true });
     if (resp.getResponseCode() !== 200) return { status: 'error', sub: 'HTTP ' + resp.getResponseCode() };
     var j = JSON.parse(resp.getContentText());
-    if (j.error) return { status: 'error', sub: String(j.error).slice(0, 80) };
+    if (j.error) return { status: 'error', sub: hideKey_(j.error, key) };
     return { status: String(j.status || 'unknown').toLowerCase(), sub: String(j.sub_status || '') };
   } catch (err) {
-    return { status: 'error', sub: String(err).slice(0, 80) };
+    return { status: 'error', sub: hideKey_(err, key) };
   }
 }
 
@@ -894,11 +1009,15 @@ function lastInbound_(threadId, S) {
   var th = Gmail.Users.Threads.get('me', threadId, { format: 'metadata', metadataHeaders: ['From', 'Message-ID', 'References'] });
   var ours = ourAddresses_(S);
   var msgs = (th.messages || []).slice().reverse();
+  var answered = false; // one of our own messages is newer than theirs
   for (var i = 0; i < msgs.length; i++) {
+    if ((msgs[i].labelIds || []).indexOf('DRAFT') >= 0) continue; // an unsent draft is not an answer
     var hs = msgs[i].payload && msgs[i].payload.headers;
     var from = addr_(header_(hs, 'From'));
+    if (from && ours.indexOf(from) >= 0) answered = true;
     if (from && ours.indexOf(from) < 0 && !/mailer-daemon|postmaster/i.test(from)) {
-      return { from: from, messageId: header_(hs, 'Message-ID'), references: header_(hs, 'References') };
+      return { from: from, messageId: header_(hs, 'Message-ID'), references: header_(hs, 'References'),
+        at: Number(msgs[i].internalDate) || 0, answered: answered };
     }
   }
   return null;

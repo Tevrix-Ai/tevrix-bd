@@ -78,6 +78,42 @@ const noDnc = { emails: {}, domains: {} };
   row = { email: 'a@b.com', email_source: 'published', email_proof: 'https://x.y' };
   check(L.ctx.addressGate_(table([row]), 2, row.email, {}, noDnc).ok, 'catch-all that is published on their site passes');
 }
+// ---------------------------------------------------------------- Reoon, and ZeroBounce behind it
+{
+  const PUB = { email_source: 'published', email_proof: 'https://x.y' }, KEY = 'se+cret/key';
+  const go = (reoon, zb, src, email = 'hr@b.com') => {
+    const calls = [];
+    const props = { REOON_API_KEY: KEY };
+    if (zb) props.ZEROBOUNCE_API_KEY = 'zk';
+    const L = load({ props, fetch: (url) => {
+      if (/reoon/.test(url)) { calls.push('reoon'); if (typeof reoon === 'function') return reoon(url); return { code: 200, json: { status: reoon } }; }
+      if (/zerobounce/.test(url)) { calls.push('zb'); return { code: 200, json: zb }; }
+      return dnsOk(url);
+    } });
+    const row = Object.assign({ email }, src);
+    return Object.assign(L, { row, calls, res: L.ctx.addressGate_(table([row]), 2, email, {}, noDnc) });
+  };
+  for (const s of ['invalid', 'disabled', 'disposable', 'spamtrap']) {
+    const R = go(s, null, PUB);
+    check(!R.res.ok && R.dncAdded.includes('hr@b.com'), 'Reoon "' + s + '" stops even a published address');
+  }
+  for (const s of ['safe', 'role_account', 'catch_all', 'inbox_full', 'unknown']) {
+    check(go(s, null, PUB).res.ok, 'Reoon "' + s + '" lets a published address through');
+  }
+  check(go('safe', null, { email_source: 'verified' }).res.ok, 'Reoon "safe" passes an address that is not published');
+  check(!go('role_account', null, { email_source: 'verified' }).res.ok, 'an unsure verdict stops an address that is not published');
+  let R = go('safe', { status: 'invalid' }, PUB);
+  check(R.res.ok && R.calls.join() === 'reoon', 'ZeroBounce is not used up when Reoon has an answer');
+  R = go('unknown', { status: 'invalid', sub_status: 'mailbox_not_found' }, PUB);
+  check(!R.res.ok && /ZeroBounce/.test(R.res.why), 'ZeroBounce decides when Reoon does not know');
+  R = go('unknown', { status: 'do_not_mail', sub_status: 'role_based' }, PUB);
+  check(R.res.ok && !R.dncAdded.length, 'ZeroBounce "role_based" does not block a published shared inbox');
+  R = go(() => ({ code: 403, json: { status: 'error', reason: 'bad key ' + KEY } }), null, PUB);
+  check(R.res.ok && R.logs.some((l) => l[0] === 'verify_error') && !JSON.stringify([R.row, R.logs]).includes(KEY),
+    'a refused key does not stop sending, is logged, and is never written to the Sheet');
+  R = go((url) => { throw new Error('Timeout: ' + url); }, null, PUB);
+  check(R.res.ok && !JSON.stringify([R.row, R.logs]).includes(encodeURIComponent(KEY)), 'nor is it when the service times out');
+}
 {
   const { ctx, logs } = load({ fetch: dnsOk });
   const row = { email: 'a@b.com', decision: 'approve', stage: 'approved', reviewer_notes: '', lead_id: 'L-1' };
