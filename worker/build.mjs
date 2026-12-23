@@ -20,8 +20,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (p) => fs.readFileSync(path.join(here, p), 'utf8');
 const GLOBALS = ['SpreadsheetApp', 'Session', 'CacheService', 'LockService', 'Utilities', 'HtmlService'];
 // Tables Web.gs borrows from Code.gs when both sit in one Apps Script project: the countries the sender
-// knows, will not send to, or needs a postal address for. Without them an approve would skip those checks.
-const CODE_TABLES = ['COUNTRY_TZ', 'US_COUNTRIES', 'NO_AUTO_SEND'];
+// knows, will not send to, or needs a postal address for, and the fingerprint of an approved email.
+// Without them an approve would skip those checks.
+const CODE_TABLES = ['COUNTRY_TZ', 'US_COUNTRIES', 'NO_AUTO_SEND', 'PRINT_FIELDS', 'TEXT_PRINT'];
 
 export function codeTables() {
   const code = read('../apps-script/Code.gs');
