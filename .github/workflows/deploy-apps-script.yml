@@ -4,7 +4,7 @@
 #
 # One-time setup (see SETUP.md, "Automatic deploys"):
 #   1. business@tevrixai.com turns on "Google Apps Script API" at https://script.google.com/home/usersettings
-#   2. on any computer with Node: npx @google/clasp@2.4.2 login   (sign in as business@tevrixai.com)
+#   2. on any computer with Node: node tools/deploy_login.js   (sign in as business@tevrixai.com)
 #   3. copy the contents of ~/.clasprc.json into the repo secret CLASPRC_JSON
 # Until the secret exists this workflow runs the tests and stops with a notice.
 name: deploy apps script
@@ -52,6 +52,7 @@ jobs:
           python -m pytest -q
           node tests/js/test_bounces.js
           node tests/js/test_email_format.js
+          node tests/js/test_deploy_login.js
           node tests/js/test_run_requests.js
           node tests/js/test_replies.js
           (cd console && node tests/test_server.js)
@@ -69,6 +70,12 @@ jobs:
             chmod 600 "$HOME/.clasprc.json"
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
+
+      # Stops here, before anything is uploaded, if Google refuses the saved sign-in. The log shows
+      # Google's reason code and never the sign-in itself.
+      - name: Check the Google sign-in
+        if: steps.secret.outputs.ready == 'true'
+        run: node tools/deploy_login.js --check
 
       - name: Upload, version and deploy
         if: steps.secret.outputs.ready == 'true'
