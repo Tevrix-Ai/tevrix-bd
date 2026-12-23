@@ -83,7 +83,14 @@ waits('sending is paused', {}, { SENDING_PAUSED: 'TRUE' });
 waits('Claude wrote a draft of its own', { reply_draft: 'Hi, about pricing: ...' });
 waits('not labelled interested', { reply_label: 'other' });
 waits('a second message from the same company', { reply_text: '[new reply] And the price?' });
-waits('partner lead', { angle: 'partner' });
+{
+  const R = waits('partner lead, while there is no partner text', { angle: 'partner' });
+  check(/STANDARD_REPLY_PARTNER is blank/.test(R.rows[0].reviewer_notes), 'and the notes say which setting is blank');
+  const PT = Object.assign({}, ON, { STANDARD_REPLY_PARTNER: 'Hi {first_name}, about the partnership: {booking_link}' });
+  const P = run([interested({ angle: 'partner' })], PT, thread), Q = run([interested()], PT, thread);
+  check(P.sent.length === 1 && /about the partnership/.test(P.sent[0].body) && !/coming back to me/.test(P.sent[0].body), 'a partner gets the partner text');
+  check(Q.sent.length === 1 && !/partnership/.test(Q.sent[0].body), 'a product lead never does');
+}
 waits('booking link blank', {}, { BOOKING_LINK: '' });
 waits('standard text blank', {}, { STANDARD_REPLY: '' });
 waits('standard text without the booking link', {}, { STANDARD_REPLY: 'Hi, call me.' });

@@ -405,8 +405,8 @@ function sendReply_(t, r, S, dnc, testMode) {
 
 // ------------------------------------------------------------------ standard reply to interested leads
 //
-// The founder writes one answer in Settings STANDARD_REPLY (with {first_name} and {booking_link} in it) and switches
-// it on with STANDARD_REPLY_ON. Claude's reply task then puts STANDARD_MARK in reply_draft, instead of a draft, when a
+// The founder writes one answer in Settings STANDARD_REPLY, and one for partners in STANDARD_REPLY_PARTNER (both with
+// {first_name} and {booking_link} in them), and switches them on with STANDARD_REPLY_ON. Blank text means that group waits. Claude's reply task then puts STANDARD_MARK in reply_draft, instead of a draft, when a
 // lead is plainly interested and that answer covers everything they asked. The next send run swaps the mark for the
 // founder's text and sends it. Claude never writes a word that goes out without approval. Anything unusual waits for
 // a person, and a company gets it once: a later message starts with "[new reply]" and always waits.
@@ -418,11 +418,12 @@ function isStandardMark_(v) { return String(v || '').trim().toLowerCase() === ST
 /** {ok: true, text} or {ok: false, why}. auto = nobody pressed Send, so the stricter checks apply. */
 function standardReply_(t, r, S, them, auto) {
   var no = function (why) { return { ok: false, why: why }; };
-  var text = String(S.STANDARD_REPLY || '').trim(), link = String(S.BOOKING_LINK || '').trim();
-  if (!text) return no('STANDARD_REPLY is blank in Settings.');
+  var partner = String(t.get(r, 'angle')).trim().toLowerCase() === 'partner';
+  var key = partner ? 'STANDARD_REPLY_PARTNER' : 'STANDARD_REPLY'; // a partner never gets the product text
+  var text = String(S[key] || '').trim(), link = String(S.BOOKING_LINK || '').trim();
+  if (!text) return no(key + ' is blank in Settings.');
   if (!/^https:\/\/\S+$/i.test(link)) return no('BOOKING_LINK in Settings is blank or not an https link.');
-  if (text.indexOf('{booking_link}') < 0) return no('STANDARD_REPLY has no {booking_link} in it.');
-  if (String(t.get(r, 'angle')).trim().toLowerCase() === 'partner') return no('it is written for product leads, and this is a partner.');
+  if (text.indexOf('{booking_link}') < 0) return no(key + ' has no {booking_link} in it.');
   if (auto) {
     if (String(t.get(r, 'reply_label')).trim() !== 'interested') return no('the reply is not labelled interested.');
     if (/^\[new reply\]/i.test(String(t.get(r, 'reply_text')))) return no('they have written more than once.');
@@ -434,7 +435,7 @@ function standardReply_(t, r, S, them, auto) {
   text = text.replace(/\{first_name\}/g, function () { return greetingName_(t.get(r, 'contact_name'), them && them.from); })
     .replace(/\{booking_link\}/g, function () { return link; });
   var left = text.match(/\{[a-z_ ]+\}/i);
-  if (left) return no('STANDARD_REPLY has ' + left[0] + ', which cannot be filled in.');
+  if (left) return no(key + ' has ' + left[0] + ', which cannot be filled in.');
   return { ok: true, text: text };
 }
 
