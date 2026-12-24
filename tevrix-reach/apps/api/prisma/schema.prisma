@@ -1,0 +1,262 @@
+// Tevrix Reach — data model (Phase 0)
+// Mirrors the "unified system build plan" entities. Compliant channels only.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Platform {
+  EMAIL
+  X
+  WHATSAPP
+  LINKEDIN // human-in-the-loop only
+  WEBSITE
+}
+
+enum ChannelAuthType {
+  OAUTH          // email provider, X, WhatsApp
+  SMTP_IMAP      // email
+  ASSISTED       // LinkedIn: user-initiated, no automation
+}
+
+enum AccountStatus {
+  CONNECTED
+  DISCONNECTED
+  ERROR
+}
+
+enum CampaignStatus {
+  DRAFT
+  RUNNING
+  PAUSED
+  COMPLETED
+}
+
+enum MessageDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum ReplyLabel {
+  INTERESTED
+  NOT_NOW
+  WRONG_PERSON
+  UNSUBSCRIBE
+  OUT_OF_OFFICE
+  OTHER
+}
+
+enum AgentKind {
+  RESEARCH
+  OUTREACH
+  REPLY
+}
+
+model Workspace {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members        Member[]
+  channelAccounts ChannelAccount[]
+  leads          Lead[]
+  campaigns      Campaign[]
+  conversations  Conversation[]
+  pipelineStages PipelineStage[]
+  tags           Tag[]
+  tasks          Task[]
+  templates      Template[]
+  agents         Agent[]
+  suppression    SuppressionEntry[]
+  creditLedger   CreditLedger[]
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  createdAt DateTime @default(now())
+  members   Member[]
+}
+
+model Member {
+  id          String   @id @default(cuid())
+  role        String   @default("owner")
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  workspaceId String
+  user        User      @relation(fields: [userId], references: [id])
+  userId      String
+
+  @@unique([workspaceId, userId])
+}
+
+model ChannelAccount {
+  id          String          @id @default(cuid())
+  platform    Platform
+  authType    ChannelAuthType
+  status      AccountStatus   @default(DISCONNECTED)
+  displayName String?
+  externalId  String?         // provider account id / handle; no credentials stored here
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id])
+  workspaceId String
+  createdAt   DateTime        @default(now())
+
+  messages Message[]
+}
+
+model Lead {
+  id          String   @id @default(cuid())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  workspaceId String
+  fullName    String?
+  title       String?
+  company     String?
+  domain      String?
+  country     String?
+  companySize String?
+  email       String?
+  emailStatus String?   // safe | unknown | bounced
+  source      String?   // search | import | website_intent | news_scan
+  signal      String?   // one-line intent signal
+  score       Int?
+  createdAt   DateTime @default(now())
+
+  memberships CampaignMembership[]
+  conversations Conversation[]
+
+  @@index([workspaceId, email])
+}
+
+model Campaign {
+  id          String         @id @default(cuid())
+  workspace   Workspace      @relation(fields: [workspaceId], references: [id])
+  workspaceId String
+  name        String
+  status      CampaignStatus @default(DRAFT)
+  createdAt   DateTime       @default(now())
+
+  steps       CampaignStep[]
+  memberships CampaignMembership[]
+}
+
+model CampaignStep {
+  id         String   @id @default(cuid())
+  campaign   Campaign @relation(fields: [campaignId], references: [id])
+  campaignId String
+  order      Int
+  platform   Platform
+  delayHours Int      @default(0)
+  template   Template? @relation(fields: [templateId], references: [id])
+  templateId String?
+}
+
+model CampaignMembership {
+  id         String   @id @default(cuid())
+  campaign   Campaign @relation(fields: [campaignId], references: [id])
+  campaignId String
+  lead       Lead     @relation(fields: [leadId], references: [id])
+  leadId     String
+  stage      String   @default("queued") // queued | contacted | replied | done
+  addedAt    DateTime @default(now())
+
+  @@unique([campaignId, leadId])
+}
+
+model Conversation {
+  id          String    @id @default(cuid())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  workspaceId String
+  lead        Lead?     @relation(fields: [leadId], references: [id])
+  leadId      String?
+  platform    Platform
+  assignedTo  String?
+  replyLabel  ReplyLabel?
+  updatedAt   DateTime  @updatedAt
+
+  messages Message[]
+}
+
+model Message {
+  id             String           @id @default(cuid())
+  conversation   Conversation     @relation(fields: [conversationId], references: [id])
+  conversationId String
+  account        ChannelAccount?  @relation(fields: [accountId], references: [id])
+  accountId      String?
+  direction      MessageDirection
+  body           String
+  // review queue: drafts wait for a human before send
+  isDraft        Boolean          @default(true)
+  approvedAt     DateTime?
+  sentAt         DateTime?
+  createdAt      DateTime         @default(now())
+}
+
+model PipelineStage {
+  id          String    @id @default(cuid())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  workspaceId String
+  name        String
+  order       Int       @default(0)
+}
+
+model Tag {
+  id          String    @id @default(cuid())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  workspaceId String
+  name        String
+}
+
+model Task {
+  id          String    @id @default(cuid())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  workspaceId String
+  title       String
+  done        Boolean   @default(false)
+  dueAt       DateTime?
+}
+
+model Template {
+  id          String    @id @default(cuid())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  workspaceId String
+  name        String
+  subject     String?
+  body        String
+  steps       CampaignStep[]
+}
+
+model Agent {
+  id          String    @id @default(cuid())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  workspaceId String
+  name        String
+  kind        AgentKind
+  isLive      Boolean   @default(false)
+  config      Json?
+}
+
+model SuppressionEntry {
+  id          String    @id @default(cuid())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  workspaceId String
+  value       String    // email or @domain
+  reason      String?
+  createdAt   DateTime  @default(now())
+
+  @@unique([workspaceId, value])
+}
+
+model CreditLedger {
+  id          String    @id @default(cuid())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  workspaceId String
+  delta       Int       // + grant, - spend
+  reason      String
+  createdAt   DateTime  @default(now())
+}

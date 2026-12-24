@@ -1,0 +1,15 @@
+{
+  "name": "tevrix-reach",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Tevrix Reach — multi-channel outbound platform (compliant build)",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:migrate": "npm run prisma:migrate -w apps/api",
+    "dev:api": "npm run start:dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web"
+  },
+  "engines": { "node": ">=20" }
+}
