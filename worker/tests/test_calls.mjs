@@ -157,7 +157,7 @@ test('approve is refused for the same reasons, in the same words', async () => {
 test('a tab full to its last row: the new row is appended, not written below the grid', async () => {
   // The real LinkedIn tab has no spare rows. Google refuses a write below the last grid row, so the new row
   // has to go in as an append, which makes the tab one row longer.
-  const s = setup({ gridRows: { LinkedIn: 6 } }), d = s.pick((o) => drafted(o) && o.country === 'UK'); // not on the LinkedIn list yet
+  const s = setup({ gridRows: { LinkedIn: 6 }, prep: (data) => { data.LinkedIn.data.length = 6; } }), d = s.pick((o) => drafted(o) && o.country === 'UK'); // not on the LinkedIn list yet
   assert.strictEqual(s.api.LinkedIn.length, 6);
   const r = await same(s, 'uiToLinkedIn', [d.lead_id]);
   assert.ok(r.written.indexOf('LinkedIn +1') !== -1, r.written.join(' | '));
@@ -165,7 +165,7 @@ test('a tab full to its last row: the new row is appended, not written below the
   // Tick-box columns holding FALSE all the way down: the new row goes straight after the last real one,
   // inside the grid, as Web.gs works out. That one is an ordinary write.
   const ticks = (data) => { for (let i = 0; i < 5; i++) data.LinkedIn.data.push(['', '', '', '', '', '', '', false, false, '']); };
-  const s2 = setup({ prep: ticks, gridRows: { LinkedIn: 11 } }), d2 = s2.pick((o) => drafted(o) && o.country === 'UK');
+  const s2 = setup({ prep: (data) => { data.LinkedIn.data.length = 6; ticks(data); }, gridRows: { LinkedIn: 11 } }), d2 = s2.pick((o) => drafted(o) && o.country === 'UK');
   const r2 = await same(s2, 'uiToLinkedIn', [d2.lead_id]);
   assert.ok(r2.written.some((w) => /^'LinkedIn'!A7:J7$/.test(w)), r2.written.join(' | '));
   assert.strictEqual(s2.api.LinkedIn.length, 11);

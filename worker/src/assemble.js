@@ -49,11 +49,10 @@ export function tabsFromData(meta, body) {
 /** Hints for the next load, from the tabs of this one. A tab too short to be worth cutting gets none. */
 export function hintsFrom(tabs) {
   const h = {};
-  const leads = tabs.Leads, log = tabs.Log;
-  if (leads) {
-    const last = leads.firstRow + leads.rows.length - 1, col = leads.header.map((x) => String(x).trim()).indexOf('company') + 1;
-    if (col && last - LEADS_MARGIN > 2) { h.leadsFrom = last - LEADS_MARGIN + 1; h.leadsCol = col; h.leadsWidth = leads.header.length; }
-  }
+  const log = tabs.Log;
+  // Leads is read whole: each programme shows up to 400 of its own leads, and a small programme's leads
+  // can be old, so they are not all in a cached tail. (A later two-pass read can cache Leads again,
+  // programme-aware.) The Log only ever shows its newest rows, so it is still cut.
   if (log) {
     const last = log.firstRow + log.rows.length - 1;
     if (last - LOG_ROWS > 2) { h.logFrom = last - LOG_ROWS + 1; h.logWidth = log.header.length; }
