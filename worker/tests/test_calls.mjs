@@ -149,6 +149,8 @@ test('approve is refused for the same reasons, in the same words', async () => {
   await same(s, 'uiDecide', [s.pick(drafted).lead_id, 'skip', null, 'because']);
   const s2 = setup({ prep: (data) => { data.Outreach.data[1][data.Outreach.data[0].indexOf('country')] = 'Atlantis'; } });
   await same(s2, 'uiDecide', [s2.pick(drafted).lead_id, 'approve']);                                     // a country the sender does not know
+  const s4 = setup({ prep: (data) => { data.Settings.data.push(['SEND_COUNTRIES', 'Ireland, India', '']); } });
+  await same(s4, 'uiDecide', [s4.pick((o) => drafted(o) && o.country === 'UK').lead_id, 'approve']);      // not on the founder's list
   const s3 = setup(), d = s3.pick((o) => drafted(o) && o.country === 'UK');
   await same(s3, 'uiDncAdd', [d.email, 'asked to stop']);
   await same(s3, 'uiUndo', [d.lead_id]); // stopped rows cannot go back to review

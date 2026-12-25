@@ -29,6 +29,7 @@ jobs:
       - run: node tests/js/test_run_requests.js
       - run: node tests/js/test_replies.js
       - run: node tests/js/test_approved_text.js
+      - run: node tests/js/test_sheet_safety.js
       - run: cd console && node tests/test_server.js
       - run: cd worker && node tests/test_gas.mjs
       - run: cd worker && node tests/test_worker.mjs

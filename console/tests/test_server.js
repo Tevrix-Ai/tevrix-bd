@@ -584,6 +584,10 @@ test('approve: Code.gs country rules and an existing mailbox are respected', () 
   sh.data[r][h.indexOf('country')] = 'Narnia';
   assert.throws(() => c.uiDecide(o.lead_id, 'approve'), /does not know the country "Narnia"/);
   sh.data[r][h.indexOf('country')] = 'UK';
+  c.COUNTRY_LISTED = SENDER.COUNTRY_LISTED;
+  sheet(c, 'Settings').data.push(['SEND_COUNTRIES', 'Ireland, India', '']);
+  assert.throws(() => c.uiDecide(o.lead_id, 'approve'), /UK is not on the country list/);
+  sheet(c, 'Settings').data.pop();
   sh.data[r][h.indexOf('email_source')] = 'finder';
   assert.throws(() => c.uiDecide(o.lead_id, 'approve'), /No proof that .* is real/);
   sh.data[r][h.indexOf('email_source')] = 'published';
