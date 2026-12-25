@@ -200,12 +200,13 @@ test('hints: the second load reads far less and builds the same state', async ()
   const first = await loadAsBrowser(s), firstBytes = s.google.state.bytes;
   assert.deepStrictEqual(comparable(first.state), want);
   const hints = hintsFrom(first.tabs);
-  assert.deepStrictEqual(hints, { leadsFrom: 902, leadsCol: 5, leadsWidth: 23, logFrom: 602, logWidth: 5 });
+  assert.deepStrictEqual(hints, { logFrom: 602, logWidth: 5 });
   const second = await loadAsBrowser(s, hints), secondBytes = s.google.state.bytes;
-  assert.deepStrictEqual(second.meta.parts.filter((p) => p.tab === 'Leads').map((p) => p.range), ["'Leads'!1:1", "'Leads'!E2:E901", "'Leads'!A902:W"]);
+  assert.deepStrictEqual(second.meta.parts.filter((p) => p.tab === 'Leads').map((p) => p.range), ["'Leads'"]);
   assert.deepStrictEqual(second.meta.parts.filter((p) => p.tab === 'Log').map((p) => p.range), ["'Log'!1:1", "'Log'!A602:E"]);
   assert.deepStrictEqual(comparable(second.state), want);
-  assert.ok(secondBytes < firstBytes * 0.75, 'smaller download: ' + firstBytes + ' -> ' + secondBytes);
+  // Leads is read whole now (per-programme correctness); the saving comes from the cached Log tail.
+  assert.ok(secondBytes < firstBytes, 'Log cache still trims the download: ' + firstBytes + ' -> ' + secondBytes);
   assert.deepStrictEqual(hintsFrom(second.tabs), hints, 'the hints stay put while the Sheet does');
 });
 
