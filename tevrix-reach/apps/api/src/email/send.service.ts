@@ -36,8 +36,15 @@ export class SendService {
   async sendApproved(workspaceId: string, limit = 50) {
     const from = this.config.get<string>('MAIL_FROM') || 'Tevrix Reach <hello@tevrixai.com>';
 
+    const running = await this.prisma.campaign.findMany({
+      where: { workspaceId, status: 'RUNNING' },
+      select: { id: true },
+    });
+
+    // Only RUNNING campaigns send, and a thread that has had any reply never gets another automated email,
+    // even if one was approved before the reply arrived.
     const candidates = (await this.prisma.message.findMany({
-      where: { isDraft: false, approvedAt: { not: null }, sentAt: null, conversation: { workspaceId } },
+      where: { isDraft: false, approvedAt: { not: null }, sentAt: null, sendingAt: null, conversation: { workspaceId, replyLabel: null, campaignId: { in: running.map((c) => c.id) } } },
       orderBy: { approvedAt: 'asc' },
       take: limit,
       include: { conversation: { include: { lead: true } } },
@@ -61,6 +68,12 @@ export class SendService {
 
     for (const s of sendable) {
       const msg = byId.get(s.id)!;
+      // Claim it first: the scheduler and a manual send can overlap, and only one may mail it.
+      const claim = await this.prisma.message.updateMany({
+        where: { id: msg.id, sentAt: null, sendingAt: null },
+        data: { sendingAt: new Date() },
+      });
+      if (claim.count !== 1) continue;
       try {
         const result = await this.transport.send({
           from,
@@ -81,7 +94,7 @@ export class SendService {
         sent++;
       } catch (e: any) {
         const error = e?.message ? String(e.message) : 'send failed';
-        await this.prisma.message.update({ where: { id: msg.id }, data: { failedAt: new Date(), error } });
+        await this.prisma.message.update({ where: { id: msg.id }, data: { failedAt: new Date(), error, sendingAt: null } });
         failures.push({ id: msg.id, error });
         this.log.error(`send failed for ${s.to}: ${error}`);
       }

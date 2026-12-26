@@ -30,3 +30,12 @@ test('classifyReply works on stripped text', () => {
   const body = 'please remove me\n\nOn Mon wrote:\n> original';
   assert.equal(core.classifyReply(core.stripQuotedReply(body)), 'UNSUBSCRIBE');
 });
+
+test('classifyReply: a refusal is never read as interest', () => {
+  for (const s of ['Not interested, thanks', 'We are not interested at this time', "I'm not really interested", 'No thanks']) {
+    assert.equal(core.classifyReply(s), 'NOT_NOW', s);
+  }
+  assert.equal(core.classifyReply('Please stop'), 'UNSUBSCRIBE');
+  assert.equal(core.classifyReply('Do you want me to reach out to the team?'), 'OTHER');
+  assert.equal(core.classifyReply('Happy to book a call'), 'INTERESTED');
+});

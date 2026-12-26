@@ -198,6 +198,7 @@ model Message {
   // review queue: drafts wait for a human before send
   isDraft        Boolean          @default(true)
   approvedAt     DateTime?
+  sendingAt      DateTime?        // claimed by a sender; stops two runs mailing the same message
   sentAt         DateTime?
   failedAt       DateTime?
   error          String?

@@ -17,7 +17,8 @@ export class MetricsService {
       this.prisma.conversation.count({
         where: { workspaceId, messages: { some: { direction: 'OUTBOUND', sentAt: { not: null } } } },
       }),
-      this.prisma.conversation.count({ where: { workspaceId, replyLabel: { not: null } } }),
+      // someone actually wrote back; clicking unsubscribe also sets a label, but is not a reply
+      this.prisma.conversation.count({ where: { workspaceId, messages: { some: { direction: 'INBOUND' } } } }),
       this.prisma.suppressionEntry.count({ where: { workspaceId } }),
       this.prisma.conversation.groupBy({
         by: ['replyLabel'],
