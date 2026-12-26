@@ -53,6 +53,19 @@ re-checked against the suppression list at the moment of sending.
 `REDIS_URL`, `SCHEDULER_ENABLED` (default on), `SCHEDULER_INTERVAL_MINUTES` (default 10),
 `WEBHOOK_SECRET` (blank = webhook auth off, dev only).
 
+## Phase 3 (inbound ingestion + unified inbox)
+- **Inbound ingestion** — signed `POST /webhooks/email/inbound` (an email provider's parse webhook, e.g.
+  SendGrid Inbound Parse / Postmark). It matches the reply to the right conversation (In-Reply-To
+  threading first, then the lead's latest email thread, creating the lead/thread if unknown), stores the
+  INBOUND message, and **classifies** it with `classifyReply` over `stripQuotedReply`-cleaned text.
+- **Closes the loop with Phase 2** — a reply sets the conversation's `replyLabel` and moves the campaign
+  membership to `replied`, so follow-ups stop. An `UNSUBSCRIBE`-classified reply also suppresses the address.
+- **Unified inbox** — `GET /workspaces/:ws/inbox?label=INTERESTED` lists conversations (newest first) with
+  the lead and a clean last-message snippet; `GET .../conversations/:id` returns the full thread;
+  `POST .../conversations/:id/label` and `.../assign` triage manually. Labels: INTERESTED, NOT_NOW,
+  WRONG_PERSON, UNSUBSCRIBE, OUT_OF_OFFICE, OTHER.
+- Both webhook routes share the same HMAC signature check (`WEBHOOK_SECRET`).
+
 ## Prerequisites
 Node 20+, Docker Desktop.
 
@@ -74,6 +87,7 @@ npm run dev:web          # http://localhost:3000
 ## Next phases
 1. ~~Lead store + email outreach pipeline~~ ✅ done (Phase 1)
 2. ~~Sequence follow-ups, BullMQ scheduling, webhook signature verification~~ ✅ done (Phase 2)
-3. Inbound email ingestion + reply classification into a unified inbox; agents (research / outreach / reply)
-4. X API, WhatsApp API, website intent
-5. CRM, integrations, billing/credits
+3. ~~Inbound email ingestion + reply classification into a unified inbox~~ ✅ done (Phase 3)
+4. Agents (research / outreach / reply) driving the console; auth + multi-user
+5. X API, WhatsApp API, website intent
+6. CRM, integrations, billing/credits

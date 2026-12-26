@@ -11,6 +11,7 @@ import { EmailModule } from './email/email.module';
 import { UnsubscribeModule } from './unsubscribe/unsubscribe.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 import { SchedulerModule } from './scheduler/scheduler.module';
+import { InboxModule } from './inbox/inbox.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { SchedulerModule } from './scheduler/scheduler.module';
     EmailModule,
     UnsubscribeModule,
     WebhooksModule,
+    InboxModule,
     SchedulerModule,
   ],
   controllers: [HealthController],

@@ -72,3 +72,4 @@ export interface FollowupInput {
 export interface FollowupPlan { due: boolean; reason?: string; stepIndex?: number; dueAt?: Date; }
 export function planFollowup(input: FollowupInput): FollowupPlan;
 export function verifyWebhookSignature(rawBody: Buffer | string, header: string, secret: string): boolean;
+export function stripQuotedReply(text: string): string;

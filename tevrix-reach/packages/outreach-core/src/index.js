@@ -176,6 +176,24 @@ function verifyWebhookSignature(rawBody, header, secret) {
   return crypto.timingSafeEqual(a, b);
 }
 
+// Keep only the new text of a reply: cut everything from the first quoted-history marker onward
+// (Gmail "On ... wrote:", Outlook "From:" block, "----- Original Message -----", or a ">" quote).
+// Used for classification and inbox snippets so quoted threads don't skew either.
+function stripQuotedReply(text) {
+  const lines = String(text == null ? '' : text).split(/\r?\n/);
+  const onWrote = /^\s*On\b.*\bwrote:\s*$/;
+  const origMsg = /^\s*-{2,}\s*original message\s*-{2,}/i;
+  const fromHdr = /^\s*from:\s.+/i;
+  const sentFrom = /^\s*sent from my /i;
+  const out = [];
+  for (const line of lines) {
+    if (onWrote.test(line) || origMsg.test(line) || fromHdr.test(line) || sentFrom.test(line)) break;
+    if (/^\s*>/.test(line)) break;
+    out.push(line);
+  }
+  return out.join('\n').replace(/^\s+|\s+$/g, '');
+}
+
 module.exports = {
   normalizeEmail,
   domainOf,
@@ -192,4 +210,5 @@ module.exports = {
   classifyReply,
   planFollowup,
   verifyWebhookSignature,
+  stripQuotedReply,
 };
