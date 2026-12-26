@@ -88,6 +88,6 @@ npm run dev:web          # http://localhost:3000
 1. ~~Lead store + email outreach pipeline~~ ✅ done (Phase 1)
 2. ~~Sequence follow-ups, BullMQ scheduling, webhook signature verification~~ ✅ done (Phase 2)
 3. ~~Inbound email ingestion + reply classification into a unified inbox~~ ✅ done (Phase 3)
-4. Agents (research / outreach / reply) driving the console; auth + multi-user
+4. ~~Auth + multi-user~~ ✅ done (Phase 4): email/password + JWT, a global guard that enforces workspace membership on every `:workspaceId` route, web login; agents (research / outreach / reply) next
 5. X API, WhatsApp API, website intent
-6. CRM, integrations, billing/credits
+6. CRM, integrations, billing/credits, KPI/metrics endpoint for the dashboard

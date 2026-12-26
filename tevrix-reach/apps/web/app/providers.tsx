@@ -1,8 +1,8 @@
 'use client';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useContext, useEffect, useState } from 'react';
-import { api, Workspace } from '../lib/api';
+import { api, getToken, setToken, Workspace } from '../lib/api';
 
 interface WsCtx {
   workspaceId: string | null;
@@ -20,6 +20,8 @@ const NAV = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
+  const [authed, setAuthed] = useState<boolean | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceIdState] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -30,6 +32,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    if (pathname === '/login') return;
+    if (!getToken()) { router.replace('/login'); return; }
+    setAuthed(true);
     api.listWorkspaces()
       .then((ws) => {
         setWorkspaces(ws);
@@ -38,7 +43,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (pick) setWorkspaceId(pick.id);
       })
       .catch((e) => setError(String(e.message || e)));
-  }, []);
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [pathname]);
+
+  function logout() {
+    setToken(null);
+    router.replace('/login');
+  }
 
   async function createWorkspace() {
     const name = prompt('New workspace name');
@@ -49,6 +60,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setWorkspaceId(ws.id);
     } catch (e: any) { setError(String(e.message || e)); }
   }
+
+  if (pathname === '/login') return <>{children}</>;
+  if (authed === null) return null;
 
   return (
     <Ctx.Provider value={{ workspaceId, workspaces, setWorkspaceId, error }}>
@@ -84,6 +98,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </select>
           <button className="btn btn-ghost" style={{ marginTop: 8, width: '100%' }} onClick={createWorkspace}>
             + New workspace
+          </button>
+          <button className="btn btn-ghost" style={{ marginTop: 'auto', width: '100%' }} onClick={logout}>
+            Sign out
           </button>
         </aside>
         <main className="main">

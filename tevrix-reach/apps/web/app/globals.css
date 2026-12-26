@@ -77,3 +77,10 @@ a{color:inherit;text-decoration:none}
 .badge-unsubscribe{background:rgba(226,74,74,.14);color:#e88}
 .badge-out_of_office{background:rgba(245,134,31,.14);color:var(--accent)}
 .badge-other{background:var(--panel3);color:var(--muted)}
+
+/* ---------- auth ---------- */
+.side{display:flex;flex-direction:column}
+.auth-wrap{min-height:100vh;display:grid;place-items:center;padding:24px}
+.auth-card{width:100%;max-width:340px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:10px}
+.auth-input{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:13px}
+.auth-input:focus{outline:none;border-color:var(--accent)}
