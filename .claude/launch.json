@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "worker-console-sample",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["worker/tests/dev_server.mjs", "--big"],
+      "port": 8788
+    }
+  ]
+}

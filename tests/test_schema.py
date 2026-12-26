@@ -50,7 +50,7 @@ def test_python_leads_fields_exist_in_schema():
 def test_every_column_the_script_uses_exists():
     src = GS.read_text(encoding="utf-8")
     used = set(re.findall(r"t\.(?:get|set)\(\w+, '([a-z_0-9]+)'", src)) | set(re.findall(r"t\.col\('([a-z_0-9]+)'\)", src))
-    known = set(headers()["Outreach"]) | set(headers()["Do not contact"]) | set(headers()["Log"])
+    known = set().union(*(headers()[tab] for tab in ("Outreach", "Do not contact", "Log", "Evidence")))
     assert used and used <= known, used - known
 
 

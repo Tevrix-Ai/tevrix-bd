@@ -10,7 +10,7 @@
 
 var TAB = {
   OUTREACH: 'Outreach', LEADS: 'Leads', LINKEDIN: 'LinkedIn', DNC: 'Do not contact',
-  LOG: 'Log', SETTINGS: 'Settings'
+  LOG: 'Log', SETTINGS: 'Settings', EVIDENCE: 'Evidence'
 };
 
 // Kept in sync with schema/headers.json by tests/test_schema.py.
@@ -20,13 +20,15 @@ var HEADERS = {
     'fit_reason', 'reviewer_notes', 'lead_id', 'mailbox', 'decided_at', 'thread_id', 'message_id', 'sent_1_at',
     'sent_2_at', 'sent_3_at', 'replied_at', 'reply_label', 'reply_text', 'reply_draft', 'reply_decision',
     'reply_sent_at', 'bounced_at', 'cio_synced_at', 'skip_reason', 'original_email',
-    'email_source', 'email_proof', 'verify_result', 'bounce_type'],
+    'email_source', 'email_proof', 'verify_result', 'bounce_type', 'approved_text'],
   'Leads': ['lead_id', 'found_at', 'source', 'segment', 'company', 'domain', 'website', 'country', 'company_size',
     'open_roles', 'roles_sample', 'signal', 'job_urls', 'ceo_name', 'contact_name', 'contact_title', 'email',
-    'email_source', 'email_status', 'pattern', 'people_found', 'status', 'notes'],
+    'email_source', 'email_status', 'pattern', 'people_found', 'status', 'notes', 'claimed_by'],
   'LinkedIn': ['date', 'founder', 'name', 'title', 'company', 'search_link', 'note', 'sent', 'accepted', 'lead_id'],
   'Do not contact': ['value', 'reason', 'added_at', 'source'],
   'Log': ['time', 'mailbox', 'action', 'lead_id', 'detail'],
+  // One row per fact used in an email: where it came from and the exact words there.
+  'Evidence': ['lead_id', 'company', 'used_in', 'claim', 'source_url', 'source_date', 'exact_words', 'added_at', 'added_by'],
   // Rules Claude follows. The Monday report proposes rows; founders approve them in the console.
   'Playbook': ['id', 'added_at', 'type', 'rule', 'evidence', 'source', 'status', 'decided_at', 'decided_by'],
   'Settings': ['key', 'value', 'notes']
@@ -48,9 +50,31 @@ var US_COUNTRIES = ['united states', 'us', 'usa'];
 // Opt-in EU countries are emailed by hand only.
 var NO_AUTO_SEND = ['germany', 'de', 'austria', 'at', 'netherlands', 'nl', 'the netherlands'];
 
+// Is this country on the founder's list (Settings SEND_COUNTRIES, e.g. "UK, Ireland, India")? A blank list allows every
+// country above. Names for the same place count as one: UK, United Kingdom, England. Web.gs uses it too, so the same
+// one-statement rule as below applies.
+var COUNTRY_LISTED = function (country, list) {
+  var key = function (c) { c = String(c === null || c === undefined ? '' : c).trim().toLowerCase(); return COUNTRY_TZ.hasOwnProperty(c) ? COUNTRY_TZ[c] : c }
+  var allowed = String(list === null || list === undefined ? '' : list).split(/[,;\n]/).map(key).filter(String)
+  return !allowed.length || allowed.indexOf(key(country)) >= 0
+};
+
+// The parts of a row a founder approves, and a short fingerprint of one part. Web.gs uses both too (the console on
+// Cloudflare copies them from here), so each must stay one statement ending in ";" at the end of a line. The Sheet may
+// change line ends, outer spaces and a leading apostrophe by itself, so those do not count as a change.
+var PRINT_FIELDS = ['email', 'subject', 'email_1', 'follow_up_1', 'follow_up_2'];
+var TEXT_PRINT = function (field, value) {
+  var s = String(value === null || value === undefined ? '' : value).replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim().replace(/^'/, ''), a = 0xdeadbeef, b = 0x41c6ce57
+  if (field === 'email') s = s.toLowerCase()
+  for (var i = 0; i < s.length; i++) { a = Math.imul(a ^ s.charCodeAt(i), 2654435761); b = Math.imul(b ^ s.charCodeAt(i), 1597334677) }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36)
+};
+
 var ACTIVE_STAGES = ['approved', 'sent_1', 'sent_2', 'sent_3'];
 var WATCH_STAGES = ['sent_1', 'sent_2', 'sent_3', 'finished'];
-var HANDLERS = ['sendTick', 'checkTick', 'dispatchIntake', 'dailySummary', 'cioSync'];
+var HANDLERS = ['sendTick', 'checkTick', 'dispatchIntake', 'dailySummary', 'cioSync', 'runRequestTick'];
 var IST = 'Asia/Kolkata';
 var PROCESSED_LABEL = 'bd-processed';
 // Tevrix AI logo (144x135 JPEG) sent inside each email under the signature when Settings LOGO_URL is blank.
@@ -96,6 +120,7 @@ function applyDecision_(t, r, S) {
   if (decision === 'approve' && stage !== 'approved') {
     t.set(r, 'stage', 'approved');
     t.set(r, 'decided_at', new Date());
+    stampApproval_(t, r);
     if (!t.get(r, 'mailbox')) t.set(r, 'mailbox', leastLoadedMailbox_(t, S));
     if (String(t.get(r, 'email_status')) !== 'safe') {
       note_(t, r, 'Will not send: email_status is "' + t.get(r, 'email_status') + '" (only safe sends).');
@@ -133,6 +158,8 @@ function installTriggers() {
     ScriptApp.newTrigger('dispatchIntake').timeBased().atHour(1).everyDays(1).inTimezone(IST).create();
     ScriptApp.newTrigger('dailySummary').timeBased().atHour(20).everyDays(1).inTimezone(IST).create();
     ScriptApp.newTrigger('cioSync').timeBased().everyHours(1).create();
+    // The Run buttons of the console on Cloudflare: see runRequestTick.
+    ScriptApp.newTrigger('runRequestTick').timeBased().everyMinutes(1).create();
   }
   getLabel_();
   log_('install_triggers', '', scheduler ? 'sender + scheduler' : 'sender only');
@@ -154,6 +181,66 @@ function togglePause() {
 
 function sendTick() { withLock_(function () { runSends_(false); }); }
 function checkTick() { withLock_(function () { runChecks_(); }); }
+
+// ------------------------------------------------------------------ Run buttons of the console on Cloudflare
+
+// The console on Cloudflare cannot call the functions in this file. Its Run buttons add a row to the Log instead
+// (action run_request, the step in "detail", a request id in "lead_id"). runRequestTick, on a one-minute timer,
+// runs the step and adds a run_done row saying what happened; the console waits for that row.
+// The same steps, by the same names, as UI_RUN in Web.gs.
+var RUN_STEPS = {
+  intake: { fn: 'dispatchIntake', label: 'Find leads' },
+  send: { fn: 'sendNow', label: 'Send due emails' },
+  replies: { fn: 'checkNow', label: 'Check replies' },
+  test: { fn: 'sendTestEmail', label: 'Send a test email' }
+};
+var RUN_REQUEST_MAX_AGE_MIN = 10;
+var RUN_ROOT = this;
+
+function runRequestTick() {
+  var sh = SpreadsheetApp.getActive().getSheetByName(TAB.LOG);
+  if (!sh) return;
+  var props = PropertiesService.getScriptProperties();
+  var last = sh.getLastRow(), seen = Number(props.getProperty('RUN_REQUEST_ROW'));
+  // The first time, or after the Log was cut short: start from here. Nothing asked for before now is run.
+  if (!seen || seen > last) { props.setProperty('RUN_REQUEST_ROW', String(last)); return; }
+  if (last <= seen) return;
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
+  var rows = sh.getRange(seen + 1, 1, last - seen, head.length).getValues();
+  // Moved on before anything runs, so a step that fails or runs long is not started again a minute later.
+  props.setProperty('RUN_REQUEST_ROW', String(last));
+  runRequests_(head, rows, sh);
+}
+
+function runRequests_(head, rows, sh) {
+  var c = { time: head.indexOf('time'), who: head.indexOf('mailbox'), action: head.indexOf('action'), id: head.indexOf('lead_id'), detail: head.indexOf('detail') };
+  if (c.action < 0 || c.detail < 0) return;
+  var done = {};
+  rows.forEach(function (r) {
+    if (String(r[c.action]).trim() !== 'run_request') return;
+    var key = String(r[c.detail]).trim(), id = String(c.id < 0 ? '' : r[c.id]).trim(), who = String(c.who < 0 ? '' : r[c.who]).trim();
+    var step = RUN_STEPS.hasOwnProperty(key) ? RUN_STEPS[key] : null;
+    if (!step || typeof RUN_ROOT[step.fn] !== 'function') { log_('run_error', id, 'Unknown step "' + key + '", asked for by ' + (who || 'someone') + '.'); return; }
+    // An old request is not run: an email run nobody is waiting for any more should not start by surprise.
+    var at = Object.prototype.toString.call(r[c.time]) === '[object Date]' ? r[c.time] : new Date(r[c.time]);
+    var age = (Date.now() - at.getTime()) / 60000;
+    if (!(age >= -2 && age <= RUN_REQUEST_MAX_AGE_MIN)) {
+      log_('run_skipped', id, step.label + ' was asked for too long ago to run now' + (isNaN(age) ? '' : ' (' + Math.round(age) + ' minutes)') + '. Press the button again.');
+      return;
+    }
+    if (done[key]) { log_('run_done', id, done[key]); return; } // asked for twice in the same minute: once is enough
+    var start = sh.getLastRow(), msg;
+    try {
+      var result = RUN_ROOT[step.fn]();
+      msg = (result && result.message) || (typeof uiRunSummary_ === 'function' ? uiRunSummary_(key, sh, start) : '') || (step.label + ': done.');
+    } catch (err) {
+      log_('run_error', id, step.label + ' failed: ' + ((err && err.message) || err));
+      return;
+    }
+    done[key] = msg;
+    log_('run_done', id, msg);
+  });
+}
 
 // ------------------------------------------------------------------ sending
 
@@ -187,22 +274,28 @@ function runSends_(manual) {
       if (mine(r)) queue.push({ r: r, kind: 'reply', p: 0 });
       continue;
     }
+    // An interested lead Claude marked for the standard answer: goes out without a click, if that is switched on.
+    if (truthy_(S.STANDARD_REPLY_ON) && stage === 'replied' && isStandardMark_(t.get(r, 'reply_draft')) &&
+        !t.get(r, 'reply_sent_at') && !String(t.get(r, 'reply_decision')).trim()) {
+      if (mine(r)) queue.push({ r: r, kind: 'reply', p: 0 });
+      continue;
+    }
     if (ACTIVE_STAGES.indexOf(stage) < 0 || !mine(r)) continue;
     var sent1 = date_(t.get(r, 'sent_1_at'));
     var days = sent1 ? (now - sent1) / 86400000 : 0;
     if (stage === 'approved' && String(t.get(r, 'decision')) === 'approve' && !sent1) {
-      if (!truthy_(S.NEW_EMAILS_HELD)) queue.push({ r: r, kind: 'first', p: 1 }); // the bounce brake holds new addresses
+      if (!truthy_(S.NEW_EMAILS_HELD)) queue.push({ r: r, kind: 'first', p: 2, days: 0 }); // the bounce brake holds new addresses
     } else if (stage === 'sent_1' && days >= num_(S.FOLLOWUP_1_AFTER_DAYS, 4)) {
-      queue.push({ r: r, kind: 'fu1', p: 2 });
+      queue.push({ r: r, kind: 'fu1', p: 1, days: days });
     } else if (stage === 'sent_2' && days >= num_(S.FOLLOWUP_2_AFTER_DAYS, 10)) {
-      queue.push({ r: r, kind: 'fu2', p: 3 });
+      queue.push({ r: r, kind: 'fu2', p: 1, days: days });
     }
     if (/^sent_/.test(stage) && days >= num_(S.FINISH_AFTER_DAYS, 15)) {
       t.set(r, 'stage', 'finished');
       log_('finished', t.get(r, 'lead_id'), 'no reply after ' + Math.floor(days) + ' days');
     }
   }
-  queue.sort(function (a, b) { return a.p - b.p || a.r - b.r; });
+  queue.sort(queueOrder_);
 
   var sentThisRun = 0;
   for (var i = 0; i < queue.length && sentThisRun < maxRun; i++) {
@@ -223,6 +316,13 @@ function runSends_(manual) {
   }
 }
 
+/**
+ * Answers first, then follow-ups, then first emails to new companies. New emails used to go before follow-ups, so on
+ * days that hit the cap follow-ups waited and rows were closed on day 15 without them. Among follow-ups, the company
+ * first written to longest ago goes first, because its row closes soonest.
+ */
+function queueOrder_(a, b) { return a.p - b.p || (b.days || 0) - (a.days || 0) || a.r - b.r; }
+
 /** First email or a follow-up. Returns true if an email went out. */
 function sendSequence_(t, r, kind, S, dnc, testMode, ignoreWindow) {
   var lid = t.get(r, 'lead_id');
@@ -237,14 +337,27 @@ function sendSequence_(t, r, kind, S, dnc, testMode, ignoreWindow) {
   }
   var tz = COUNTRY_TZ[country];
   if (!tz) return skip_(t, r, 'Unknown country "' + t.get(r, 'country') + '": use a country from the time-zone table.');
+  if (!COUNTRY_LISTED(country, S.SEND_COUNTRIES)) {
+    var off = t.get(r, 'country') + ' is not on the country list (SEND_COUNTRIES in Settings).';
+    return kind === 'first' ? backToReview_(t, r, off, 'country_blocked') : skip_(t, r, 'FOLLOW-UP HELD: ' + off);
+  }
   if (!ignoreWindow && !inWindow_(tz, S)) return false;
 
   var subject = String(t.get(r, 'subject')).trim();
   var threadId = String(t.get(r, 'thread_id'));
+  var part = { first: 'email_1', fu1: 'follow_up_1', fu2: 'follow_up_2' }[kind];
+  var changed = changedSinceApproval_(t, r, ['email', 'subject', part]);
+  if (changed.length && kind === 'first') return backToReview_(t, r, changedNote_(changed), 'text_changed');
+  if (changed.length) return holdFollowUp_(t, r, changed);
   var body, next, stamp;
   if (kind === 'first') {
     body = t.get(r, 'email_1'); next = 'sent_1'; stamp = 'sent_1_at';
     if (!subject || !body) return skip_(t, r, 'Subject or email_1 is empty.');
+    var twin = truthy_(S.BLOCK_DUPLICATES) ? twinRow_(t, r) : 0;
+    if (twin) return backToReview_(t, r, 'row ' + twin + ' is already writing to this company or address. Skip one of the two.', 'duplicate_blocked');
+    var proof = truthy_(S.EVIDENCE_REQUIRED) ? evidenceFor_(lid) : 'ok';
+    if (proof === 'no tab') return skip_(t, r, 'NOT SENT: EVIDENCE_REQUIRED is on, but the Sheet has no Evidence tab with the right columns.');
+    if (proof === 'none') return backToReview_(t, r, 'the Evidence tab has no source for email 1 (a link and the exact words).', 'evidence_missing');
     if (!testMode) {
       var gate = addressGate_(t, r, email, S, dnc);
       if (!gate.ok) return backToReview_(t, r, gate.why);
@@ -285,20 +398,109 @@ function sendSequence_(t, r, kind, S, dnc, testMode, ignoreWindow) {
   return true;
 }
 
-/** An approved reply in an existing thread. */
+// ------------------------------------------------------------------ duplicates and evidence
+
+/**
+ * Two research runs that overlap can each draft the same company. The row of another draft for this lead or address
+ * that has gone out, or is approved and higher up; 0 if there is none. A lead whose other address bounced may be tried
+ * again at a new one.
+ */
+function twinRow_(t, r) {
+  var norm = function (row, col) { return String(t.get(row, col)).trim().toLowerCase(); };
+  var lid = norm(r, 'lead_id'), email = norm(r, 'email');
+  for (var o = 2; o <= t.lastRow; o++) {
+    if (o === r) continue;
+    var sameAddress = email && norm(o, 'email') === email;
+    if (!sameAddress && !(lid && norm(o, 'lead_id') === lid && !t.get(o, 'bounced_at'))) continue;
+    if (t.get(o, 'sent_1_at') || (o < r && norm(o, 'stage') === 'approved')) return o;
+  }
+  return 0;
+}
+
+/** 'ok' if the Evidence tab has a source for a fact in this lead's email_1, 'none' if not, 'no tab' if it cannot say. */
+function evidenceFor_(leadId) {
+  var t;
+  try { t = table_(TAB.EVIDENCE); } catch (e) { return 'no tab'; }
+  if (['lead_id', 'used_in', 'source_url', 'exact_words'].some(function (c) { return !t.has(c); })) return 'no tab';
+  var lid = String(leadId || '').trim();
+  for (var r = 2; lid && r <= t.lastRow; r++) {
+    if (String(t.get(r, 'lead_id')).trim() === lid && /\bemail_1\b/.test(String(t.get(r, 'used_in'))) &&
+      /^https?:\/\/\S+/i.test(String(t.get(r, 'source_url')).trim()) && String(t.get(r, 'exact_words')).trim()) return 'ok';
+  }
+  return 'none';
+}
+
+// ------------------------------------------------------------------ approved text
+//
+// approved_text holds a fingerprint of each part as the founder approved it: "email:1ab2 subject:9xk ...". The sender
+// compares before every email and does not send a part that has changed since. Edits in the console count as approval
+// of the new text, so they update it. Rows approved before this existed have none: they are stamped on their next send.
+
+function readPrints_(v) {
+  var out = {};
+  String(v || '').split(/\s+/).forEach(function (p) {
+    var k = p.indexOf(':');
+    if (k > 0) out[p.slice(0, k)] = p.slice(k + 1);
+  });
+  return out;
+}
+
+function stampApproval_(t, r) {
+  if (!t.has('approved_text')) return;
+  t.set(r, 'approved_text', PRINT_FIELDS.map(function (f) { return f + ':' + TEXT_PRINT(f, t.get(r, f)); }).join(' '));
+}
+
+/** Which of these fields no longer match what was approved. */
+function changedSinceApproval_(t, r, fields) {
+  if (!t.has('approved_text')) return [];
+  if (!String(t.get(r, 'approved_text')).trim()) { stampApproval_(t, r); return []; }
+  var was = readPrints_(t.get(r, 'approved_text'));
+  return fields.filter(function (f) { return was[f] !== TEXT_PRINT(f, t.get(r, f)); });
+}
+
+function changedNote_(changed) {
+  return 'the ' + changed.map(function (f) { return f === 'email' ? 'address' : f.replace(/_/g, ' '); }).join(' and ') +
+    ' changed after approval. Read it again and approve it if it is right.';
+}
+
+/** The first email is out, so the row cannot go back to Review: hold this follow-up and tell a founder once. */
+function holdFollowUp_(t, r, changed) {
+  var why = 'FOLLOW-UP HELD: ' + changedNote_(changed).replace(/ Read it.*$/, '') +
+    ' Edit and save it in the console to approve it, or clear approved_text in the Sheet to send it as it is.';
+  if (String(t.get(r, 'reviewer_notes')).indexOf(why) >= 0) return false;
+  note_(t, r, why);
+  log_('text_changed', t.get(r, 'lead_id'), 'follow-up held: ' + changed.join(', '));
+  alert_('Follow-up held: ' + t.get(r, 'company'), why + '\n\nOpen the Sheet: ' + SpreadsheetApp.getActive().getUrl());
+  return false;
+}
+
+/** An approved reply in an existing thread, or the founder's standard answer to an interested lead. */
 function sendReply_(t, r, S, dnc, testMode) {
   var lid = t.get(r, 'lead_id');
   var threadId = String(t.get(r, 'thread_id'));
   var them = lastInbound_(threadId, S);
   var to = them ? them.from : String(t.get(r, 'email')).toLowerCase();
   if (isDnc_(to, dnc)) { t.set(r, 'reply_decision', ''); log_('dnc_block', lid, to); return false; }
+  var draft = String(t.get(r, 'reply_draft'));
+  var auto = String(t.get(r, 'reply_decision')) !== 'send'; // nobody pressed Send: only the standard answer may go
+  var standard = isStandardMark_(draft);
+  if (auto && !standard) return false;
+  if (standard) {
+    var std = standardReply_(t, r, S, them, auto);
+    if (!std.ok) {
+      note_(t, r, 'STANDARD REPLY NOT SENT: ' + std.why + ' Please answer this one yourself.');
+      if (!auto) t.set(r, 'reply_decision', '');
+      return false;
+    }
+    draft = std.text;
+  }
   var subject = String(t.get(r, 'subject'));
   subject = /^re:/i.test(subject) ? subject : 'Re: ' + subject;
   var res = sendRaw_({
     to: testMode ? S.TEST_RECIPIENT : to,
     subject: (testMode ? '[TEST] ' : '') + subject,
-    body: withSignature_(String(t.get(r, 'reply_draft')), S, true, String(t.get(r, 'angle'))),
-    html: htmlFor_(String(t.get(r, 'reply_draft')), S, true, String(t.get(r, 'angle'))),
+    body: withSignature_(draft, S, true, String(t.get(r, 'angle'))),
+    html: htmlFor_(draft, S, true, String(t.get(r, 'angle'))),
     S: S,
     threadId: threadId || null,
     inReplyTo: them ? them.messageId : String(t.get(r, 'message_id')),
@@ -306,8 +508,57 @@ function sendReply_(t, r, S, dnc, testMode) {
   });
   if (!threadId) t.set(r, 'thread_id', res.threadId);
   t.set(r, 'reply_sent_at', new Date());
-  log_('sent_reply', lid, (testMode ? '[TEST] ' : '') + to);
+  if (standard) t.set(r, 'reply_draft', draft); // the row shows what really went out
+  log_('sent_reply', lid, (testMode ? '[TEST] ' : '') + to + (standard ? ' (standard reply)' : ''));
+  if (auto) {
+    alert_('Interested: ' + t.get(r, 'company') + ' (' + to + ')',
+      t.get(r, 'company') + ' is interested. The standard reply with the booking link has just gone out.\n\nThey wrote:\n\n' +
+      String(t.get(r, 'reply_text')).slice(0, 600) + '\n\nOpen the Sheet: ' + SpreadsheetApp.getActive().getUrl());
+  }
   return true;
+}
+
+// ------------------------------------------------------------------ standard reply to interested leads
+//
+// The founder writes one answer in Settings STANDARD_REPLY, and one for partners in STANDARD_REPLY_PARTNER (both with
+// {first_name} and {booking_link} in them), and switches them on with STANDARD_REPLY_ON. Blank text means that group waits. Claude's reply task then puts STANDARD_MARK in reply_draft, instead of a draft, when a
+// lead is plainly interested and that answer covers everything they asked. The next send run swaps the mark for the
+// founder's text and sends it. Claude never writes a word that goes out without approval. Anything unusual waits for
+// a person, and a company gets it once: a later message starts with "[new reply]" and always waits.
+
+var STANDARD_MARK = '[standard reply]';
+
+function isStandardMark_(v) { return String(v || '').trim().toLowerCase() === STANDARD_MARK; }
+
+/** {ok: true, text} or {ok: false, why}. auto = nobody pressed Send, so the stricter checks apply. */
+function standardReply_(t, r, S, them, auto) {
+  var no = function (why) { return { ok: false, why: why }; };
+  var partner = String(t.get(r, 'angle')).trim().toLowerCase() === 'partner';
+  var key = partner ? 'STANDARD_REPLY_PARTNER' : 'STANDARD_REPLY'; // a partner never gets the product text
+  var text = String(S[key] || '').trim(), link = String(S.BOOKING_LINK || '').trim();
+  if (!text) return no(key + ' is blank in Settings.');
+  if (!/^https:\/\/\S+$/i.test(link)) return no('BOOKING_LINK in Settings is blank or not an https link.');
+  if (text.indexOf('{booking_link}') < 0) return no(key + ' has no {booking_link} in it.');
+  if (auto) {
+    if (String(t.get(r, 'reply_label')).trim() !== 'interested') return no('the reply is not labelled interested.');
+    if (/^\[new reply\]/i.test(String(t.get(r, 'reply_text')))) return no('they have written more than once.');
+    if (!them) return no('their message was not found in Gmail.');
+    if (them.answered) return no('someone has already answered in Gmail.');
+    var read = date_(t.get(r, 'replied_at'));
+    if (!read || them.at > read.getTime() + 300000) return no('they have sent another message since.');
+  }
+  text = text.replace(/\{first_name\}/g, function () { return greetingName_(t.get(r, 'contact_name'), them && them.from); })
+    .replace(/\{booking_link\}/g, function () { return link; });
+  var left = text.match(/\{[a-z_ ]+\}/i);
+  if (left) return no(key + ' has ' + left[0] + ', which cannot be filled in.');
+  return { ok: true, text: text };
+}
+
+/** The contact's first name if their own address wrote back, else "there": a shared inbox is often someone else. */
+function greetingName_(contactName, from) {
+  var first = String(contactName || '').trim().split(/\s+/)[0] || '';
+  var local = String(from || '').split('@')[0].toLowerCase();
+  return first.length >= 3 && local.indexOf(first.toLowerCase()) >= 0 ? first : 'there';
 }
 
 /** The signature's parts, shared by the plain-text and HTML versions of an email. */
@@ -669,13 +920,15 @@ function inWindow_(tz, S) {
 //  1. proof: email_source is "published" (seen on the company's own site, page in email_proof) or "verified"
 //     (a verification service said valid). Finder guesses bounced 2 times out of 3 in the first week.
 //  2. the domain accepts email (MX record, via Google's public DNS).
-//  3. if a ZEROBOUNCE_API_KEY Script Property is set, the address is checked with ZeroBounce first.
+//  3. if a REOON_API_KEY or ZEROBOUNCE_API_KEY Script Property is set, that service checks the address. Only a clear
+//     "this address is dead" stops one published on the company's own site: checkers often cannot tell for shared
+//     inboxes (hr@, careers@). With both keys, ZeroBounce is asked only when Reoon has no answer.
 // A row that fails goes back to Review with the reason, so a founder can fix the address or skip the lead.
 // Follow-ups skip the gate: they go to an address that already accepted email 1.
 
 var EMAIL_RE = /^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
 var PROOF_SOURCES = ['published', 'verified'];
-var VERIFY_BLOCK = ['invalid', 'spamtrap', 'abuse', 'do_not_mail'];
+var VERIFY_BLOCK = ['invalid', 'disabled', 'disposable', 'spamtrap', 'abuse', 'do_not_mail'];
 
 function addressGate_(t, r, email, S, dnc) {
   if (!EMAIL_RE.test(email)) return { ok: false, why: '"' + email + '" is not a valid email address.' };
@@ -693,17 +946,20 @@ function addressGate_(t, r, email, S, dnc) {
   }
   var mx = mxCheck_(domain);
   if (mx === 'none') return { ok: false, why: domain + ' does not accept email (no mail server found).' };
-  var key = PropertiesService.getScriptProperties().getProperty('ZEROBOUNCE_API_KEY');
-  if (key) {
-    var v = zeroBounce_(email, key);
-    if (t.has('verify_result')) t.set(r, 'verify_result', v.status + (v.sub ? ' / ' + v.sub : '') + ' (' +
+  var v = verifyAddress_(email);
+  if (v) {
+    var said = v.status + (v.sub ? ' (' + v.sub + ')' : '');
+    if (t.has('verify_result')) t.set(r, 'verify_result', v.by + ': ' + said + ' (' +
       Utilities.formatDate(new Date(), IST, 'yyyy-MM-dd') + ')');
-    if (VERIFY_BLOCK.indexOf(v.status) >= 0) {
+    if (v.status === 'error') log_('verify_error', t.get(r, 'lead_id'), v.by + ': ' + v.sub);
+    // ZeroBounce files every info@ and hr@ under do_not_mail / role_based. That is a shared inbox, not a dead address.
+    var dead = VERIFY_BLOCK.indexOf(v.status) >= 0 && !/^role_based/.test(v.sub);
+    if (dead) {
       addDnc_(email, 'verifier: ' + v.status, 'address gate', dnc);
-      return { ok: false, why: 'ZeroBounce says ' + email + ' is ' + v.status + (v.sub ? ' (' + v.sub + ')' : '') + '. Find another address or skip.' };
+      return { ok: false, why: v.by + ' says ' + email + ' is ' + said + '. Find another address or skip.' };
     }
     if (v.status !== 'valid' && source !== 'published' && v.status !== 'error') {
-      return { ok: false, why: 'ZeroBounce could not confirm ' + email + ' (' + v.status + ') and it is not published on their site.' };
+      return { ok: false, why: v.by + ' could not confirm ' + email + ' (' + said + ') and it is not published on their site.' };
     }
   }
   return { ok: true };
@@ -740,25 +996,62 @@ function mxCheck_(domain) {
   return res;
 }
 
+/** {by, status, sub} from the first service that has an answer, or null when no key is set. */
+function verifyAddress_(email) {
+  var props = PropertiesService.getScriptProperties();
+  var reoonKey = props.getProperty('REOON_API_KEY'), zbKey = props.getProperty('ZEROBOUNCE_API_KEY');
+  var v = reoonKey ? reoon_(email, reoonKey) : null;
+  if (v && v.status !== 'error' && v.status !== 'unknown') return v;
+  if (!zbKey) return v;
+  var z = zeroBounce_(email, zbKey);
+  z.by = 'ZeroBounce';
+  return v && z.status === 'error' ? v : z;
+}
+
+var REOON_STATUSES = ['safe', 'invalid', 'disabled', 'disposable', 'inbox_full', 'catch_all', 'role_account', 'spamtrap', 'unknown'];
+
+/** Reoon's full check ("power" mode), which asks the mail server. It can take a minute; a timeout counts as an error. */
+function reoon_(email, key) {
+  try {
+    var resp = UrlFetchApp.fetch('https://emailverifier.reoon.com/api/v1/verify?email=' + encodeURIComponent(email) +
+      '&key=' + encodeURIComponent(key) + '&mode=power', { muteHttpExceptions: true });
+    var j = {};
+    try { j = JSON.parse(resp.getContentText()); } catch (e) { /* not JSON: reported below */ }
+    var status = String(j.status || '').toLowerCase();
+    if (REOON_STATUSES.indexOf(status) < 0) {
+      return { by: 'Reoon', status: 'error', sub: hideKey_(j.reason || j.message || 'HTTP ' + resp.getResponseCode(), key) };
+    }
+    return { by: 'Reoon', status: status === 'safe' ? 'valid' : status, sub: '' };
+  } catch (err) {
+    return { by: 'Reoon', status: 'error', sub: hideKey_(err, key) };
+  }
+}
+
+/** An error message fit for the Sheet: the services take their key in the web address, and errors can quote it. */
+function hideKey_(err, key) {
+  return String(err).split(encodeURIComponent(key)).join('***').split(key).join('***').slice(0, 80);
+}
+
 function zeroBounce_(email, key) {
   try {
     var resp = UrlFetchApp.fetch('https://api.zerobounce.net/v2/validate?api_key=' + encodeURIComponent(key) +
       '&email=' + encodeURIComponent(email) + '&ip_address=', { muteHttpExceptions: true });
     if (resp.getResponseCode() !== 200) return { status: 'error', sub: 'HTTP ' + resp.getResponseCode() };
     var j = JSON.parse(resp.getContentText());
-    if (j.error) return { status: 'error', sub: String(j.error).slice(0, 80) };
+    if (j.error) return { status: 'error', sub: hideKey_(j.error, key) };
     return { status: String(j.status || 'unknown').toLowerCase(), sub: String(j.sub_status || '') };
   } catch (err) {
-    return { status: 'error', sub: String(err).slice(0, 80) };
+    return { status: 'error', sub: hideKey_(err, key) };
   }
 }
 
 /** Send a draft back to Review (decision cleared) with the reason on top of its notes. */
-function backToReview_(t, r, why) {
+function backToReview_(t, r, why, action) {
   t.set(r, 'decision', '');
   t.set(r, 'stage', 'drafted');
+  if (t.has('approved_text')) t.set(r, 'approved_text', '');
   note_(t, r, 'NOT SENT: ' + why);
-  log_('address_blocked', t.get(r, 'lead_id'), String(t.get(r, 'email')) + ': ' + why);
+  log_(action || 'address_blocked', t.get(r, 'lead_id'), String(t.get(r, 'email')) + ': ' + why);
   return false;
 }
 
@@ -987,11 +1280,15 @@ function lastInbound_(threadId, S) {
   var th = Gmail.Users.Threads.get('me', threadId, { format: 'metadata', metadataHeaders: ['From', 'Message-ID', 'References'] });
   var ours = ourAddresses_(S);
   var msgs = (th.messages || []).slice().reverse();
+  var answered = false; // one of our own messages is newer than theirs
   for (var i = 0; i < msgs.length; i++) {
+    if ((msgs[i].labelIds || []).indexOf('DRAFT') >= 0) continue; // an unsent draft is not an answer
     var hs = msgs[i].payload && msgs[i].payload.headers;
     var from = addr_(header_(hs, 'From'));
+    if (from && ours.indexOf(from) >= 0) answered = true;
     if (from && ours.indexOf(from) < 0 && !/mailer-daemon|postmaster/i.test(from)) {
-      return { from: from, messageId: header_(hs, 'Message-ID'), references: header_(hs, 'References') };
+      return { from: from, messageId: header_(hs, 'Message-ID'), references: header_(hs, 'References'),
+        at: Number(msgs[i].internalDate) || 0, answered: answered };
     }
   }
   return null;

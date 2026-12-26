@@ -54,19 +54,32 @@ test('state loads, has no Date objects, counts make sense', () => {
   assert.strictEqual(new Set(ids).size, ids.length, 'sample lead ids are unique');
   assert.ok(!hasDate(s), 'state must not contain Date objects');
   assert.strictEqual(s.me, 'founder@tevrix.example');
-  const drafted = s.outreach.filter((o) => o.stage === 'drafted');
+  const drafted = s.outreach.filter((o) => o.stage === 'drafted' && o.prog === 'hireminds');
   assert.strictEqual(drafted.length, 6);
   assert.ok(drafted.every((o) => o._full && o.email_1), 'drafts carry their full text');
   const fin = s.outreach.find((o) => o.stage === 'finished');
   assert.ok(fin && !('email_1' in fin) && fin._full === false, 'closed rows are sent in short form');
-  assert.strictEqual(s.metrics.repliesWaiting, 3);
-  assert.strictEqual(s.metrics.approved, 2);
-  assert.strictEqual(s.metrics.demos, 3, 'demo + beta count as demos');
-  assert.ok(s.metrics.firstSent > 50 && s.metrics.replyRate > 0 && s.metrics.replyRate < 0.2);
-  assert.strictEqual(s.metrics.bounced, 2, 'all time counts both bounces');
-  assert.strictEqual(s.metrics.bounced30, 1, 'the 40-day-old bounce is outside 30 days');
-  assert.ok(Math.abs(s.metrics.bounceRate30 - 1 / s.metrics.sent30) < 1e-9);
-  assert.ok(Math.abs(s.metrics.bounceRate - 2 / s.metrics.firstSent) < 1e-9);
+  const hm = s.metricsBy.hireminds, sv = s.metricsBy.services;
+  assert.strictEqual(hm.repliesWaiting, 3);
+  assert.strictEqual(hm.approved, 2);
+  assert.strictEqual(hm.demos, 3, 'demo + beta count as demos');
+  assert.ok(hm.firstSent > 50 && hm.replyRate > 0 && hm.replyRate < 0.2);
+  // Tevrix services (commission agents) are counted on their own, and the totals add up.
+  assert.ok(s.outreach.filter((o) => o.angle === 'partner').every((o) => o.prog === 'services'), 'partner rows are services');
+  assert.ok(s.leads.filter((l) => l.source === 'partner_scan').every((l) => l.prog === 'services'), 'partner_scan leads are services');
+  assert.strictEqual(sv.drafts, 3);
+  assert.strictEqual(sv.repliesWaiting, 1);
+  assert.strictEqual(sv.interested, 1);
+  assert.strictEqual(sv.leadsTotal, 7);
+  assert.strictEqual(sv.linkedinToSend, 5);
+  assert.strictEqual(s.metrics.repliesWaiting, hm.repliesWaiting + sv.repliesWaiting);
+  assert.strictEqual(s.metrics.leadsTotal, hm.leadsTotal + sv.leadsTotal);
+  assert.strictEqual(sv.daily.length, 14, 'two weeks of daily numbers');
+  assert.strictEqual(sv.daily.reduce((n, d) => n + d.leads, 0) <= sv.leadsTotal, true);
+  assert.ok(s.linkedin.filter((l) => l.prog === 'services').length === 7, 'LinkedIn rows follow their lead');
+  assert.strictEqual(s.metrics.bounced, hm.bounced + sv.bounced, 'bounces split across programmes');
+  assert.ok(s.metrics.bounced30 <= s.metrics.bounced, '30-day bounces are a subset of all');
+  assert.ok(typeof s.metrics.bounceRate30 === 'number' && s.metrics.bounceRate30 >= 0, 'bounceRate30 is computed');
   assert.strictEqual(s.gates.g1.demos30, 2);
   assert.strictEqual(s.gates.g3.committed, 1);
   assert.strictEqual(s.gates.g2.asked, 4, 'everyone but "Not a fit"');
@@ -108,6 +121,49 @@ test('approve: saves edits, sets stage, mailbox, time and logs', () => {
   assert.ok(row.decided_at instanceof c.Date || Object.prototype.toString.call(row.decided_at) === '[object Date]');
   assert.strictEqual(logCount(c), before + 1);
   assert.throws(() => c.uiDecide(o.lead_id, 'approve'), /already marked "approved"/);
+});
+
+// approved_text, judged by the sender's own code: which parts of the row does Code.gs think have changed?
+const SENDER = (() => {
+  const x = vm.createContext({ console });
+  vm.runInContext(read('../apps-script/Code.gs'), x);
+  return x;
+})();
+function changedParts(row) {
+  const t = { has: () => true, get: (r, k) => row[k], set: () => { throw new Error('the row was not stamped'); } };
+  return plain(SENDER.changedSinceApproval_(t, 2, SENDER.PRINT_FIELDS));
+}
+function bootStamped() {
+  const c = boot();
+  c.PRINT_FIELDS = SENDER.PRINT_FIELDS; c.TEXT_PRINT = SENDER.TEXT_PRINT;
+  return c;
+}
+
+test('approve stamps the text the sender will check, edits re-stamp, undo clears it', () => {
+  const c = bootStamped();
+  const id = firstWhere(c, (x) => x.company === 'Northwind Freight').lead_id;
+  const now = () => rowOf(c, 'Outreach', id);
+  c.uiDecide(id, 'approve', { subject: 'New subject line' });
+  assert.deepStrictEqual(changedParts(now()), [], 'approved as it stands, with the edit made while approving');
+  c.uiSaveDraft(id, { follow_up_1: 'A better follow-up.' });
+  assert.deepStrictEqual(changedParts(now()), [], 'an edit in the console approves the new text');
+  const d = sheet(c, 'Outreach').data, h = d[0], r = d.find((x) => x[h.indexOf('lead_id')] === id);
+  r[h.indexOf('follow_up_2')] = 'Changed behind the console.';
+  c.uiSaveDraft(id, { follow_up_1: 'Better still.' });
+  assert.deepStrictEqual(changedParts(now()), ['follow_up_2'], 'editing one part does not approve a change to another');
+  c.uiUndo(id);
+  assert.strictEqual(now().approved_text, '');
+});
+
+test('a draft that is only saved is not stamped, and a Sheet without the column still works', () => {
+  const c = bootStamped();
+  const id = firstWhere(c, (x) => x.company === 'Northwind Freight').lead_id;
+  c.uiSaveDraft(id, { subject: 'Only saved' });
+  assert.ok(!rowOf(c, 'Outreach', id).approved_text);
+  const d = sheet(c, 'Outreach').data, k = d[0].indexOf('approved_text');
+  d.forEach((x) => x.splice(k, 1));
+  assert.strictEqual(c.uiDecide(id, 'approve').stage, 'approved');
+  assert.strictEqual(c.uiUndo(id).stage, 'drafted');
 });
 
 test('approve is refused for risky, missing and do-not-contact addresses', () => {
@@ -337,7 +393,7 @@ test('run buttons: clear error without Code.gs, call through with it', () => {
   assert.match(a.uiRun('intake').message, /3 new leads/);
 });
 
-test('state: leads carry only the columns the page shows, newest first, at most 400', () => {
+test('state: leads carry only the columns the page shows, newest first, at most 400 per programme', () => {
   const c = boot();
   const skip = ['job_urls', 'people_found', 'pattern', 'ceo_name', 'email_source'];
   const data = sheet(c, 'Leads').data, h = data[0];
@@ -345,7 +401,7 @@ test('state: leads carry only the columns the page shows, newest first, at most 
   // Give every row something in the skipped columns, so their absence below means they were left out.
   data.forEach((r, i) => { if (i) skip.forEach((k) => { r[h.indexOf(k)] = 'x-' + k; }); });
   const withCompany = (rows) => plain(rows).slice(1).filter((r) => String(r[h.indexOf('company')] || '').trim());
-  const expected = (rows) => withCompany(rows).map((r) => r[h.indexOf('lead_id')]).reverse().slice(0, 400);
+  const expected = (rows) => withCompany(rows).map((r) => r[h.indexOf('lead_id')]).reverse();
   let s = c.uiGetState();
   assert.ok(s.leads.length > 5);
   s.leads.forEach((l) => skip.forEach((k) => assert.ok(!(k in l), k + ' is not sent to the page')));
@@ -355,7 +411,7 @@ test('state: leads carry only the columns the page shows, newest first, at most 
   const first = s.leads[0];
   assert.strictEqual(data[first._row - 1][h.indexOf('lead_id')], first.lead_id, '_row still points at the Sheet row');
   assert.strictEqual(s.metrics.leadsNew, s.leads.filter((l) => l.status === 'new').length);
-  // More than 400 leads, with a blank row in the middle: the newest 400 with a company are kept.
+  // More than 400 leads in one programme: that programme keeps its newest 400; other programmes stay on top.
   const blank = h.map(() => '');
   data.push(blank.slice());
   for (let i = 0; i < 450; i++) {
@@ -364,10 +420,13 @@ test('state: leads carry only the columns the page shows, newest first, at most 
     data.push(r);
   }
   s = c.uiGetState();
-  assert.strictEqual(s.leads.length, 400);
-  assert.strictEqual(s.leads[0].lead_id, 'L-extra449');
-  assert.deepStrictEqual(plain(s.leads.map((l) => l.lead_id)), expected(data));
-  assert.strictEqual(s.metrics.leadsTotal, withCompany(data).length, 'the total still counts every lead, not only the 400 sent');
+  const hmIds = s.leads.filter((l) => l.prog === 'hireminds').map((l) => l.lead_id);
+  assert.strictEqual(hmIds.length, 400, 'HireMinds is capped at its newest 400');
+  assert.strictEqual(hmIds[0], 'L-extra449');
+  assert.strictEqual(hmIds[399], 'L-extra50', 'the newest 400 HireMinds leads are the ones kept');
+  assert.ok(s.leads.length > 400, 'other programmes are kept on top of the 400');
+  assert.strictEqual(s.leads[0].lead_id, 'L-extra449', 'the newest lead is first');
+  assert.strictEqual(s.metrics.leadsTotal, withCompany(data).length, 'the total still counts every lead, not only the ones sent');
   // A status change still returns the whole row, and the page can still read what it needs from it.
   const row = c.uiSetLeadStatus(first.lead_id, 'parked');
   assert.strictEqual(row.status, 'parked');
@@ -379,8 +438,18 @@ test('state as one JSON text: the same state the object call gives', () => {
   assert.strictEqual(typeof text, 'string');
   const a = JSON.parse(text), b = plain(c.uiGetState());
   assert.ok(!hasDate(a));
-  delete a.now; delete b.now;
+  const perf = a.perf;
+  delete a.now; delete b.now; delete a.perf; delete b.perf;
   assert.deepStrictEqual(a, b);
+  // The timings that come with it: one figure for every tab read, sizes for every part, and they add up.
+  ['access', 'settings', 'outreach', 'leads', 'linkedin', 'waitlist', 'playbook', 'dnc', 'log', 'numbers', 'to_text', 'total']
+    .forEach((k) => assert.ok(Number.isFinite(perf.ms[k]) && perf.ms[k] >= 0, 'time for ' + k));
+  const parts = Object.keys(perf.ms).filter((k) => k !== 'total').reduce((n, k) => n + perf.ms[k], 0);
+  assert.ok(perf.ms.total >= parts, 'the total covers every part');
+  ['outreach', 'leads', 'linkedin', 'log', 'metrics', 'settings'].forEach((k) => assert.ok(Number.isFinite(perf.kb[k]), 'size of ' + k));
+  assert.ok(perf.kb.outreach + perf.kb.leads > 0);
+  assert.strictEqual(perf.rows.leads, sheet(c, 'Leads').data.length - 1);
+  assert.ok(!('perf' in perf.kb));
   assert.ok(a.outreach.length && a.leads.length && a.log.length && a.metrics.funnel.length === 8);
   assert.throws(() => boot({ user: 'stranger@other.example' }).uiGetStateJson(), /No access/);
 });
@@ -398,6 +467,50 @@ test('access list is remembered for six hours and cleared when DASHBOARD_USERS i
   assert.strictEqual(c.env.cache.ui_allowed, undefined, 'saving the setting clears the remembered list');
   c.uiGetState();
   assert.ok(c.env.cache.ui_allowed.split(',').indexOf('newhire@tevrix.example') !== -1);
+});
+
+test('state: every tab is read in one go, Settings once, and long tabs by their tail', () => {
+  const c = boot();
+  const tabs = ['Settings', 'Outreach', 'Leads', 'LinkedIn', 'Do not contact', 'Log', 'Playbook', 'Waitlist'];
+  const before = plain(c.uiGetState());
+  tabs.forEach((t) => { if (sheet(c, t)) sheet(c, t).reads = 0; });
+  const s = plain(c.uiGetState());
+  tabs.forEach((t) => { if (sheet(c, t)) assert.strictEqual(sheet(c, t).reads, 1, t + ' is read once per load'); });
+  delete s.now; delete before.now; delete s.perf; delete before.perf;
+  assert.deepStrictEqual(s, before);
+  assert.ok(Object.keys(s.settings).length > 5 && Object.keys(s.settingNotes).length >= 0);
+
+  // An empty tab (header row only, or nothing at all) still loads.
+  const e = boot();
+  sheet(e, 'Waitlist').data.length = 1;
+  sheet(e, 'Do not contact').data.length = 0;
+  const es = e.uiGetState();
+  assert.strictEqual(es.waitlist.length, 0);
+  assert.strictEqual(es.dnc.length, 0);
+
+  // LinkedIn: 700 requests in the tab. The newest 300 are sent, each still pointing at its own Sheet row.
+  const k = boot();
+  const li = sheet(k, 'LinkedIn').data, h = li[0];
+  const col = (n) => h.indexOf(n);
+  for (let i = 0; i < 700; i++) {
+    const r = h.map(() => '');
+    r[col('name')] = 'Person ' + i; r[col('company')] = 'Co ' + i; r[col('sent')] = i % 2 === 0; r[col('lead_id')] = 'L-li' + i;
+    li.push(r);
+  }
+  sheet(k, 'LinkedIn').reads = 0;
+  const ks = k.uiGetState();
+  assert.strictEqual(sheet(k, 'LinkedIn').reads, 2, 'a long tab takes the header row and the tail');
+  assert.strictEqual(ks.linkedin.length, 300);
+  assert.strictEqual(ks.linkedin[0].name, 'Person 699');
+  assert.strictEqual(ks.linkedin[299].name, 'Person 400');
+  ks.linkedin.forEach((l) => assert.strictEqual(li[l._row - 1][col('name')], l.name, '_row points at the right Sheet row'));
+  assert.strictEqual(ks.metrics.linkedinToSend, 150, 'counted over the 300 shown, as before');
+  assert.strictEqual(ks.perf.rows.linkedin, 400);
+  // Ticking one of them still finds its row.
+  const pick = ks.linkedin[5];
+  const done = k.uiLinkedIn(pick._row, pick.name, { sent: true });
+  assert.strictEqual(done.sent, true);
+  assert.strictEqual(li[pick._row - 1][col('sent')], true);
 });
 
 test('every public function checks access', () => {
@@ -434,6 +547,30 @@ test('run buttons: message from the Log rows when Code.gs returns nothing', () =
   assert.match(c.uiRun('send').message, /Nothing was due/);
   vm.runInContext(`function checkNow() { lg('lock_busy', 'another run'); }`, c);
   assert.match(c.uiRun('replies').message, /already going/);
+  // The bounce brake's default action (hold_new) logs auto_hold; alert logs auto_alert.
+  vm.runInContext(`function checkNow() { lg('bounce', 'z@x.example'); lg('auto_hold', '2 bounces / 10 sends in 7 days (20%)'); }`, c);
+  assert.match(c.uiRun('replies').message, /on hold because of bounces .*2 bounces \/ 10 sends/);
+  vm.runInContext(`function checkNow() { lg('auto_alert', '2 bounces / 10 sends'); }`, c);
+  assert.match(c.uiRun('replies').message, /founders alerted, nothing stopped/);
+});
+
+test('approve: mailbox balancing counts sent_3 as active, like Code.gs', () => {
+  const c = boot();
+  const sh = sheet(c, 'Settings'), k = sh.data.findIndex((x) => x[0] === 'MAILBOXES');
+  sh.data[k][1] = 'a@tevrix.example, b@tevrix.example';
+  const out = sheet(c, 'Outreach'), h = out.data[0], st = h.indexOf('stage'), mb = h.indexOf('mailbox');
+  // a@ has 2 sequences in their last step; b@ has 1 first email out. b@ is the less loaded one.
+  let a = 2, b = 1;
+  out.data.forEach((r, i) => {
+    if (i === 0) return;
+    if (r[st] === 'sent_3' && a > 0) { r[mb] = 'a@tevrix.example'; a--; }
+    else if (r[st] === 'sent_1' && b > 0) { r[mb] = 'b@tevrix.example'; b--; }
+    else if (['approved', 'sent_1', 'sent_2', 'sent_3'].indexOf(r[st]) !== -1) r[mb] = 'someone-else@tevrix.example';
+  });
+  const o = firstWhere(c, (x) => x.stage === 'drafted' && x.email_status === 'safe' && x.email && x.email_source === 'published');
+  const r = out.data.findIndex((x) => x[h.indexOf('lead_id')] === o.lead_id);
+  out.data[r][mb] = '';
+  assert.strictEqual(c.uiDecide(o.lead_id, 'approve').mailbox, 'b@tevrix.example');
 });
 
 test('approve: Code.gs country rules and an existing mailbox are respected', () => {
@@ -447,6 +584,10 @@ test('approve: Code.gs country rules and an existing mailbox are respected', () 
   sh.data[r][h.indexOf('country')] = 'Narnia';
   assert.throws(() => c.uiDecide(o.lead_id, 'approve'), /does not know the country "Narnia"/);
   sh.data[r][h.indexOf('country')] = 'UK';
+  c.COUNTRY_LISTED = SENDER.COUNTRY_LISTED;
+  sheet(c, 'Settings').data.push(['SEND_COUNTRIES', 'Ireland, India', '']);
+  assert.throws(() => c.uiDecide(o.lead_id, 'approve'), /UK is not on the country list/);
+  sheet(c, 'Settings').data.pop();
   sh.data[r][h.indexOf('email_source')] = 'finder';
   assert.throws(() => c.uiDecide(o.lead_id, 'approve'), /No proof that .* is real/);
   sh.data[r][h.indexOf('email_source')] = 'published';

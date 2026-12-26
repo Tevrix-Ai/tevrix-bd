@@ -8,3 +8,7 @@ queries.txt
 service-account*.json
 .env
 .venv/
+worker/dist/
+node_modules/
+.dev.vars
+.wrangler/

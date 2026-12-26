@@ -1,0 +1,33 @@
+name: tevrix reach
+on:
+  pull_request:
+    paths: ['tevrix-reach/**', '.github/workflows/tevrix-reach.yml']
+  push:
+    branches: [main]
+    paths: ['tevrix-reach/**', '.github/workflows/tevrix-reach.yml']
+permissions:
+  contents: read
+jobs:
+  reach:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: tevrix-reach } }
+    env:
+      DATABASE_URL: postgresql://tevrix:tevrix@localhost:5432/tevrix_reach
+      NEXT_TELEMETRY_DISABLED: '1'
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: tevrix, POSTGRES_PASSWORD: tevrix, POSTGRES_DB: tevrix_reach }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U tevrix" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: tevrix-reach/package-lock.json }
+      - run: npm ci
+      - run: npx prisma db push
+        working-directory: tevrix-reach/apps/api
+      - run: npm test
+      - run: npm run build -w apps/api
+      - run: npm run test:e2e -w apps/api
+      - run: npm run build -w apps/web

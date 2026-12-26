@@ -27,7 +27,7 @@ var UI_FULL_STAGES = { drafted: 1, approved: 1, replied: 1 };
 var UI_LONG_FIELDS = ['email_1', 'follow_up_1', 'follow_up_2', 'linkedin_note', 'dossier',
   'reviewer_notes', 'reply_text', 'reply_draft', 'subject', 'fit_reason'];
 // Leads columns no console screen shows. Leaving them out makes the state a good deal smaller.
-var UI_LEAD_SKIP = ['job_urls', 'people_found', 'pattern', 'ceo_name', 'email_source'];
+var UI_LEAD_SKIP = ['job_urls', 'people_found', 'pattern', 'ceo_name', 'email_source', 'claimed_by'];
 var UI_SET_STAGES = { replied: 1, demo: 1, beta: 1, won: 1, lost: 1, dnc: 1, finished: 1 };
 var UI_LABELS = ['interested', 'not_now', 'wrong_person', 'unsubscribe', 'out_of_office', 'other'];
 // Function names as they are in Code.gs. sendNow and checkNow are the menu versions of the timers'
@@ -104,12 +104,23 @@ function uiNoAccessHtml_(me) {
 function uiTable_(name, tail) {
   var sh = SpreadsheetApp.getActive().getSheetByName(name);
   if (!sh) throw new Error('The "' + name + '" tab is missing from the Sheet.');
-  var lastRow = sh.getLastRow(), lastCol = sh.getLastColumn();
-  if (!lastRow || !lastCol) return { sh: sh, headers: [], col: {}, rows: [], offset: 0 };
-  var headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
-  var start = 2;
-  if (tail && lastRow - 1 > tail) start = lastRow - tail + 1;
-  var rows = lastRow >= start ? sh.getRange(start, 1, lastRow - start + 1, lastCol).getValues() : [];
+  // Every call to the Sheet costs time, however small the tab, so a tab is read in as few calls as possible:
+  // one for the whole tab, or for a long tab's tail one for the header row and one for the last rows.
+  var headers, rows, start = 2;
+  var lastRow = tail ? sh.getLastRow() : 0;
+  if (tail && lastRow - 1 > tail) {
+    var lastCol = sh.getLastColumn();
+    start = lastRow - tail + 1;
+    headers = sh.getRange(1, 1, 1, lastCol).getValues()[0];
+    rows = sh.getRange(start, 1, lastRow - start + 1, lastCol).getValues();
+  } else {
+    var all = sh.getDataRange().getValues();
+    // An empty tab comes back as a single blank cell.
+    if (!all.length || (all.length === 1 && all[0].length === 1 && all[0][0] === '')) return { sh: sh, headers: [], col: {}, rows: [], offset: 0 };
+    headers = all[0];
+    rows = all.slice(1);
+  }
+  headers = headers.map(function (h) { return String(h).trim(); });
   var col = {};
   headers.forEach(function (h, i) { if (h) col[h] = i; });
   return { sh: sh, headers: headers, col: col, rows: rows, offset: start - 2 };
@@ -224,7 +235,10 @@ function uiLeadId_(key) {
 }
 
 function uiSettings_() {
-  var t = uiTable_(UI_TABS.SET), out = {};
+  return uiSettingsOf_(uiTable_(UI_TABS.SET));
+}
+function uiSettingsOf_(t) {
+  var out = {};
   t.rows.forEach(function (r) {
     var k = uiStr_(r[t.col.key]);
     if (k) out[k] = uiVal_(r[t.col.value]);
@@ -261,7 +275,8 @@ function uiPickMailbox_(t) {
   if (!boxes.length) return String(Session.getEffectiveUser().getEmail()).toLowerCase();
   var load = {};
   boxes.forEach(function (b) { load[b] = 0; });
-  var active = { approved: 1, sent_1: 1, sent_2: 1 };
+  // Same as Code.gs ACTIVE_STAGES, so approving here and in the Sheet balance the mailboxes the same way.
+  var active = { approved: 1, sent_1: 1, sent_2: 1, sent_3: 1 };
   t.rows.forEach(function (r) {
     var m = uiStr_(r[t.col.mailbox]).toLowerCase();
     if (load.hasOwnProperty(m) && active[uiStr_(r[t.col.stage])]) load[m]++;
@@ -279,6 +294,9 @@ function uiSendable_(t, i, company) {
   var raw = uiStr_(uiGet_(t, i, 'country')), country = raw.toLowerCase();
   if (typeof COUNTRY_TZ !== 'undefined' && !COUNTRY_TZ[country]) {
     throw new Error('The sender does not know the country "' + raw + '" for ' + company + ', so it would never send. Fix the country first.');
+  }
+  if (typeof COUNTRY_LISTED !== 'undefined' && !COUNTRY_LISTED(country, uiSettings_().SEND_COUNTRIES)) {
+    throw new Error(raw + ' is not on the country list (SEND_COUNTRIES in Settings), so ' + company + ' would not be emailed. Send it on LinkedIn, or skip it.');
   }
   if (typeof NO_AUTO_SEND !== 'undefined' && NO_AUTO_SEND.indexOf(country) !== -1) {
     throw new Error(company + ' is in Germany, Austria or the Netherlands. Email them by hand, or send it on LinkedIn.');
@@ -339,83 +357,49 @@ function uiApplyEdits_(t, i, edits) {
     uiSet_(t, i, k, v);
     changed.push(k);
   });
+  // A row that is already approved: saving an edit here approves the new text, for the edited parts only.
+  if (uiStr_(uiGet_(t, i, 'approved_text'))) uiStampApproval_(t, i, changed);
   return changed;
+}
+
+/**
+ * Write the fingerprint the sender checks before every email (Code.gs, "approved text"). only = just these fields;
+ * the others keep theirs, so an edit to one part cannot hide a change someone else made to another.
+ */
+function uiStampApproval_(t, i, only) {
+  if (t.col.approved_text === undefined || typeof TEXT_PRINT === 'undefined') return;
+  var now = {};
+  uiStr_(uiGet_(t, i, 'approved_text')).split(/\s+/).forEach(function (p) { var k = p.indexOf(':'); if (k > 0) now[p.slice(0, k)] = p; });
+  PRINT_FIELDS.forEach(function (f) {
+    if (!only || only.indexOf(f) !== -1) now[f] = f + ':' + TEXT_PRINT(f, uiGet_(t, i, f));
+  });
+  var v = PRINT_FIELDS.map(function (f) { return now[f]; }).filter(Boolean).join(' ');
+  if (v !== uiStr_(uiGet_(t, i, 'approved_text'))) uiSet_(t, i, 'approved_text', v);
 }
 
 // ---------------------------------------------------------------- read
 
 /** Everything the console shows, in one call. */
-function uiGetState() {
-  var me = uiGuard_();
-  var ss = SpreadsheetApp.getActive();
-  var settings = uiSettings_();
-  var now = new Date(), today = uiDay_(now), d30 = new Date(now.getTime() - 30 * 864e5);
+/** Which programme a row belongs to: Tevrix services (commission agents) or HireMinds (the product). */
+var UI_PROGS = ['hireminds', 'services'];
+function uiProgOfLead_(source, segment) {
+  return uiStr_(source) === 'partner_scan' || uiStr_(segment) === 'partner' ? 'services' : 'hireminds';
+}
+function uiProgOfOut_(o, leadProg) {
+  if (uiStr_(o.angle) === 'partner') return 'services';
+  return leadProg[uiStr_(o.lead_id)] || 'hireminds';
+}
 
-  var out = uiTable_(UI_TABS.OUT);
-  var outreach = [];
-  var compact = out.headers.filter(function (h) { return h && UI_LONG_FIELDS.indexOf(h) === -1; });
-  out.rows.forEach(function (r, i) {
-    if (!uiStr_(r[out.col.lead_id]) && !uiStr_(r[out.col.company])) return;
-    var stage = uiStr_(r[out.col.stage]);
-    var o = UI_FULL_STAGES[stage] ? uiObj_(out, i) : uiObj_(out, i, compact);
-    o._full = !!UI_FULL_STAGES[stage];
-    outreach.push(o);
-  });
-
-  var leadsT = uiTable_(UI_TABS.LEADS), leads = [];
-  var leadFields = leadsT.headers.filter(function (h) { return h && UI_LEAD_SKIP.indexOf(h) === -1; });
-  // Newest first, at most 400 rows, and only the columns the page shows, to keep the page quick.
-  for (var li = leadsT.rows.length - 1; li >= 0 && leads.length < 400; li--) {
-    if (!uiStr_(leadsT.rows[li][leadsT.col.company])) continue;
-    leads.push(uiObj_(leadsT, li, leadFields));
-  }
-
-  var liT = uiTable_(UI_TABS.LI), linkedin = [];
-  liT.rows.forEach(function (r, i) { if (uiStr_(r[liT.col.name])) linkedin.push(uiObj_(liT, i)); });
-  linkedin.reverse();
-  linkedin = linkedin.slice(0, 300);
-
-  var waitlist = [];
-  var wSheet = ss.getSheetByName(UI_TABS.WAIT);
-  if (wSheet) {
-    var wT = uiTable_(UI_TABS.WAIT);
-    wT.rows.forEach(function (r, i) { if (uiStr_(r[wT.col.name])) waitlist.push(uiObj_(wT, i)); });
-    waitlist.reverse();
-  }
-
-  var playbook = [];
-  var pbSheet = ss.getSheetByName(UI_TABS.PB);
-  if (pbSheet) {
-    var pbT = uiTable_(UI_TABS.PB);
-    pbT.rows.forEach(function (r, i) { if (uiStr_(r[pbT.col.rule])) playbook.push(uiObj_(pbT, i)); });
-    playbook.reverse();
-  }
-
-  var dncT = uiTable_(UI_TABS.DNC), dnc = [];
-  dncT.rows.forEach(function (r, i) { if (uiStr_(r[dncT.col.value])) dnc.push(uiObj_(dncT, i)); });
-  dnc.reverse();
-
-  var logT = uiTable_(UI_TABS.LOG, 2000), log = [], demoLog = {}, stageAt = {};
-  logT.rows.forEach(function (r, i) {
-    if (!r[logT.col.time] && !r[logT.col.action]) return;
-    var action = uiStr_(r[logT.col.action]), detail = uiStr_(r[logT.col.detail]);
-    var t = uiToDate_(r[logT.col.time]), lid = uiStr_(r[logT.col.lead_id]);
-    if (action === 'stage' && detail === 'demo' && t && t >= d30) demoLog[lid] = 1;
-    if (action === 'stage' && t && lid && (!stageAt[lid] || t > stageAt[lid])) stageAt[lid] = t;
-    log.push(uiObj_(logT, i));
-  });
-  // When each lead last changed stage by hand, so the Pipeline can flag deals that have gone quiet.
-  outreach.forEach(function (o) { if (stageAt[o.lead_id]) o.stage_at = stageAt[o.lead_id].toISOString(); });
-  log.reverse();
-  log = log.slice(0, 80);
-
-  // ---- metrics
+/** The numbers for one programme (or for all rows). */
+function uiMetrics_(outreach, leadInfo, leads, linkedin, today, d30, days) {
   var m = {
     byStage: {}, drafts: 0, approved: 0, inSequence: 0, repliesWaiting: 0,
     sentToday: 0, firstToday: 0, firstSent: 0, replies: 0, interested: 0, bounced: 0,
     demos: 0, beta: 0, won: 0, sent30: 0, replies30: 0, bounced30: 0
   };
   var angles = {}, countries = {};
+  var daily = {};
+  days.forEach(function (d) { daily[d] = { day: d, leads: 0, sent: 0, replies: 0 }; });
   outreach.forEach(function (o) {
     var st = o.stage || 'drafted';
     m.byStage[st] = (m.byStage[st] || 0) + 1;
@@ -425,11 +409,14 @@ function uiGetState() {
     if (st === 'replied' && !o.reply_sent_at) m.repliesWaiting++;
     ['sent_1_at', 'sent_2_at', 'sent_3_at'].forEach(function (k) {
       var d = uiToDate_(o[k]);
-      if (d && uiDay_(d) === today) m.sentToday++;
+      if (!d) return;
+      var dd = uiDay_(d);
+      if (dd === today) m.sentToday++;
+      if (daily[dd]) daily[dd].sent++;
     });
     var s1 = uiToDate_(o.sent_1_at), rp = uiToDate_(o.replied_at);
     if (s1) { m.firstSent++; if (uiDay_(s1) === today) m.firstToday++; if (s1 >= d30) m.sent30++; }
-    if (rp) { m.replies++; if (rp >= d30) m.replies30++; }
+    if (rp) { m.replies++; if (rp >= d30) m.replies30++; if (daily[uiDay_(rp)]) daily[uiDay_(rp)].replies++; }
     if (o.reply_label === 'interested') m.interested++;
     if (o.bounced_at) { m.bounced++; if (s1 && s1 >= d30) m.bounced30++; }
     var pastDemo = st === 'demo' || st === 'beta' || st === 'won';
@@ -447,13 +434,13 @@ function uiGetState() {
       if (pastDemo) g.demos++;
     });
   });
+  leadInfo.forEach(function (l) { if (l.day && daily[l.day]) daily[l.day].leads++; });
   m.replyRate = m.firstSent ? m.replies / m.firstSent : 0;
   m.replyRate30 = m.sent30 ? m.replies30 / m.sent30 : 0;
   m.bounceRate = m.firstSent ? m.bounced / m.firstSent : 0;
-  // Same cohort as replyRate30: first emails sent in the last 30 days, and how many of those bounced.
   m.bounceRate30 = m.sent30 ? m.bounced30 / m.sent30 : 0;
   m.leadsNew = leads.filter(function (l) { return l.status === 'new'; }).length;
-  m.leadsTotal = leadsT.rows.filter(function (r) { return uiStr_(r[leadsT.col.company]); }).length;
+  m.leadsTotal = leadInfo.length;
   m.linkedinToSend = linkedin.filter(function (l) { return l.sent !== true && String(l.sent).toUpperCase() !== 'TRUE'; }).length;
   m.funnel = [
     { key: 'found', label: 'Leads found', n: m.leadsTotal },
@@ -471,6 +458,124 @@ function uiGetState() {
   }
   m.angles = rank(angles);
   m.countries = rank(countries);
+  m.daily = days.map(function (d) { return daily[d]; });
+  return m;
+}
+
+function uiGetState() {
+  // How long each part took, in milliseconds, so slow loads can be traced to a tab and not guessed at.
+  var perf = { ms: {} }, lapFrom = Date.now(), loadFrom = lapFrom;
+  function lap(k) { var n = Date.now(); perf.ms[k] = n - lapFrom; lapFrom = n; }
+  var me = uiGuard_();
+  lap('access');
+  var ss = SpreadsheetApp.getActive();
+  var setT = uiTable_(UI_TABS.SET), settings = uiSettingsOf_(setT), settingNotes = {};
+  if (setT.col.notes !== undefined) setT.rows.forEach(function (r) { var k = uiStr_(r[setT.col.key]); if (k) settingNotes[k] = uiStr_(r[setT.col.notes]); });
+  var now = new Date(), today = uiDay_(now), d30 = new Date(now.getTime() - 30 * 864e5);
+
+  lap('settings');
+
+  var out = uiTable_(UI_TABS.OUT);
+  var outreach = [];
+  var compact = out.headers.filter(function (h) { return h && UI_LONG_FIELDS.indexOf(h) === -1; });
+  out.rows.forEach(function (r, i) {
+    if (!uiStr_(r[out.col.lead_id]) && !uiStr_(r[out.col.company])) return;
+    var stage = uiStr_(r[out.col.stage]);
+    var o = UI_FULL_STAGES[stage] ? uiObj_(out, i) : uiObj_(out, i, compact);
+    o._full = !!UI_FULL_STAGES[stage];
+    outreach.push(o);
+  });
+
+  lap('outreach');
+
+  var leadsT = uiTable_(UI_TABS.LEADS), leads = [], leadProg = {}, leadInfo = [];
+  var leadFields = leadsT.headers.filter(function (h) { return h && UI_LEAD_SKIP.indexOf(h) === -1; });
+  leadsT.rows.forEach(function (r, i) {
+    if (!uiStr_(r[leadsT.col.company])) return;
+    var prog = uiProgOfLead_(r[leadsT.col.source], r[leadsT.col.segment]);
+    var lid = uiStr_(r[leadsT.col.lead_id]);
+    if (lid) leadProg[lid] = prog;
+    var found = leadsT.col.found_at !== undefined ? uiToDate_(r[leadsT.col.found_at]) : null;
+    leadInfo.push({ prog: prog, day: found ? uiDay_(found) : '' });
+    var l = uiObj_(leadsT, i, leadFields);
+    l.prog = prog;
+    leads.push(l);
+  });
+  // Newest first, at most 400 rows per programme to keep the page quick.
+  leads.reverse();
+  var leadKept = { hireminds: 0, services: 0 };
+  leads = leads.filter(function (l) { return ++leadKept[l.prog] <= 400; });
+
+  outreach.forEach(function (o) { o.prog = uiProgOfOut_(o, leadProg); if (o.lead_id) leadProg[uiStr_(o.lead_id)] = o.prog; });
+
+  lap('leads');
+
+  var liT = uiTable_(UI_TABS.LI, 400), linkedin = [];
+  liT.rows.forEach(function (r, i) {
+    if (!uiStr_(r[liT.col.name])) return;
+    var li = uiObj_(liT, i);
+    li.prog = leadProg[uiStr_(li.lead_id)] || 'hireminds';
+    linkedin.push(li);
+  });
+  linkedin.reverse();
+  var liKept = { hireminds: 0, services: 0 };
+  linkedin = linkedin.filter(function (l) { return ++liKept[l.prog] <= 300; });
+
+  lap('linkedin');
+
+  var waitlist = [];
+  var wSheet = ss.getSheetByName(UI_TABS.WAIT);
+  if (wSheet) {
+    var wT = uiTable_(UI_TABS.WAIT);
+    wT.rows.forEach(function (r, i) { if (uiStr_(r[wT.col.name])) waitlist.push(uiObj_(wT, i)); });
+    waitlist.reverse();
+  }
+
+  lap('waitlist');
+
+  var playbook = [];
+  var pbSheet = ss.getSheetByName(UI_TABS.PB);
+  if (pbSheet) {
+    var pbT = uiTable_(UI_TABS.PB);
+    pbT.rows.forEach(function (r, i) { if (uiStr_(r[pbT.col.rule])) playbook.push(uiObj_(pbT, i)); });
+    playbook.reverse();
+  }
+
+  lap('playbook');
+
+  var dncT = uiTable_(UI_TABS.DNC), dnc = [];
+  dncT.rows.forEach(function (r, i) { if (uiStr_(r[dncT.col.value])) dnc.push(uiObj_(dncT, i)); });
+  dnc.reverse();
+
+  lap('dnc');
+
+  var logT = uiTable_(UI_TABS.LOG, 2000), log = [], demoLog = {}, stageAt = {};
+  logT.rows.forEach(function (r, i) {
+    if (!r[logT.col.time] && !r[logT.col.action]) return;
+    var action = uiStr_(r[logT.col.action]), detail = uiStr_(r[logT.col.detail]);
+    var t = uiToDate_(r[logT.col.time]), lid = uiStr_(r[logT.col.lead_id]);
+    if (action === 'stage' && detail === 'demo' && t && t >= d30) demoLog[lid] = 1;
+    if (action === 'stage' && t && lid && (!stageAt[lid] || t > stageAt[lid])) stageAt[lid] = t;
+    var entry = uiObj_(logT, i);
+    if (lid && leadProg[lid]) entry.prog = leadProg[lid];
+    log.push(entry);
+  });
+  // When each lead last changed stage by hand, so the Pipeline can flag deals that have gone quiet.
+  outreach.forEach(function (o) { if (stageAt[o.lead_id]) o.stage_at = stageAt[o.lead_id].toISOString(); });
+  log.reverse();
+  log = log.slice(0, 80);
+
+  lap('log');
+
+  // ---- metrics: for all rows, and for each programme
+  var days = [];
+  for (var k = 13; k >= 0; k--) days.push(uiDay_(new Date(now.getTime() - k * 864e5)));
+  function only(list, prog) { return list.filter(function (x) { return x.prog === prog; }); }
+  var m = uiMetrics_(outreach, leadInfo, leads, linkedin, today, d30, days);
+  var metricsBy = { all: m };
+  UI_PROGS.forEach(function (p) {
+    metricsBy[p] = uiMetrics_(only(outreach, p), only(leadInfo, p), only(leads, p), only(linkedin, p), today, d30, days);
+  });
 
   var committed = waitlist.filter(function (w) { return w.stage === 'Committed to pay'; }).length;
   var asked = waitlist.filter(function (w) { return w.stage !== 'Not a fit'; }).length;
@@ -486,12 +591,13 @@ function uiGetState() {
     actions[k] = { label: UI_RUN[k].label, ready: typeof UI_ROOT[UI_RUN[k].fn] === 'function' };
   });
 
-  var setT = uiTable_(UI_TABS.SET), settingNotes = {};
-  if (setT.col.notes !== undefined) setT.rows.forEach(function (r) { var k = uiStr_(r[setT.col.key]); if (k) settingNotes[k] = uiStr_(r[setT.col.notes]); });
+  lap('numbers');
+  perf.ms.total = Date.now() - loadFrom;
+  perf.rows = { outreach: out.rows.length, leads: leadsT.rows.length, linkedin: liT.rows.length, log: logT.rows.length };
 
   return {
-    me: me, now: now.toISOString(), today: today, tz: Session.getScriptTimeZone(),
-    sheetUrl: ss.getUrl(), settings: settings, settingNotes: settingNotes, metrics: m, gates: gates, actions: actions,
+    perf: perf, me: me, now: now.toISOString(), today: today, tz: Session.getScriptTimeZone(),
+    sheetUrl: ss.getUrl(), settings: settings, settingNotes: settingNotes, metrics: m, metricsBy: metricsBy, gates: gates, actions: actions,
     outreach: outreach, leads: leads, linkedin: linkedin, waitlist: waitlist,
     hasWaitlist: !!wSheet, playbook: playbook, hasPlaybook: !!pbSheet, skipReasons: UI_SKIP_REASONS, dnc: dnc.slice(0, 100), dncCount: dnc.length, log: log
   };
@@ -502,7 +608,19 @@ function uiGetState() {
  * nested object, so the page calls this one and parses it.
  */
 function uiGetStateJson() {
-  return JSON.stringify(uiGetState());
+  var state = uiGetState(), from = Date.now(), kb = {}, parts = [];
+  // Each part is turned into text once: that gives its size for the timings and is then reused as it is.
+  Object.keys(state).forEach(function (k) {
+    if (k === 'perf' || state[k] === undefined) return;
+    var text = JSON.stringify(state[k]);
+    kb[k] = Math.round(text.length / 1024);
+    parts.push(JSON.stringify(k) + ':' + text);
+  });
+  state.perf.kb = kb;
+  state.perf.ms.to_text = Date.now() - from;
+  state.perf.ms.total += state.perf.ms.to_text;
+  parts.push('"perf":' + JSON.stringify(state.perf));
+  return '{' + parts.join(',') + '}';
 }
 
 /** One Outreach row with all its text (for rows the state call sends in short form). */
@@ -538,6 +656,7 @@ function uiDecide(leadId, decision, edits, reason) {
       uiSet_(t, i, 'decision', 'approve');
       uiSet_(t, i, 'stage', 'approved');
       uiSet_(t, i, 'decided_at', new Date());
+      uiStampApproval_(t, i);
       // Same as onEdit in Code.gs: keep a mailbox that is already set.
       if (!uiStr_(uiGet_(t, i, 'mailbox'))) uiSet_(t, i, 'mailbox', uiPickMailbox_(t));
     } else if (decision === 'skip') {
@@ -568,6 +687,7 @@ function uiUndo(leadId) {
     uiSet_(t, i, 'stage', 'drafted');
     uiSet_(t, i, 'decided_at', '');
     uiSet_(t, i, 'mailbox', '');
+    if (t.col.approved_text !== undefined) uiSet_(t, i, 'approved_text', '');
     if (t.col.skip_reason !== undefined) uiSet_(t, i, 'skip_reason', '');
     uiLog_(me, 'undo', leadId, uiStr_(uiGet_(t, i, 'company')));
     var o = uiObj_(t, i); o._full = true;
@@ -922,6 +1042,11 @@ function uiRunSummary_(action, sh, start) {
     if (c('cap_reached')) msg += ' Today\'s cap is used up.';
     if (c('address_blocked')) msg += ' ' + many(c('address_blocked'), 'draft was', 'drafts were') +
       ' sent back to Review because the address could not be proven: see the note on the draft.';
+    if (c('text_changed')) msg += ' ' + many(c('text_changed'), 'email was', 'emails were') +
+      ' held back because the text changed after approval: see the note on the lead.';
+    var back = c('country_blocked') + c('duplicate_blocked') + c('evidence_missing');
+    if (back) msg += ' ' + many(back, 'draft was', 'drafts were') +
+      ' sent back to Review (country not on the list, a duplicate, or no source for a fact): see the note on the draft.';
     if (String(s.NEW_EMAILS_HELD).toUpperCase() === 'TRUE' || s.NEW_EMAILS_HELD === true) {
       msg += ' First emails to new addresses are on hold after bounces (NEW_EMAILS_HELD); follow-ups still go.';
     }
@@ -935,7 +1060,11 @@ function uiRunSummary_(action, sh, start) {
     if (c('bounce')) got.push(many(c('bounce'), 'bounce', 'bounces'));
     if (c('out_of_office')) got.push(many(c('out_of_office'), 'out-of-office', 'out-of-offices'));
     var out = got.length ? got.join(', ') + '.' : 'No new replies, bounces or unsubscribes.';
+    // The bounce brake (Code.gs checkBouncePause_) logs one of these, depending on BOUNCE_ACTION.
     if (c('auto_pause')) out += ' Sending is now paused because of bounces: ' + last.auto_pause + '.';
+    if (c('auto_hold')) out += ' First emails to new addresses are now on hold because of bounces (NEW_EMAILS_HELD); ' +
+      'follow-ups and answers still go: ' + last.auto_hold + '.';
+    if (c('auto_alert')) out += ' Bounces are over the limit (founders alerted, nothing stopped): ' + last.auto_alert + '.';
     if (c('check_error')) out += ' ' + many(c('check_error'), 'thread', 'threads') + ' could not be read: see the Log tab.';
     return out;
   }
