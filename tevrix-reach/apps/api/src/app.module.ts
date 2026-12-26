@@ -1,0 +1,33 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { PrismaModule } from './prisma/prisma.module';
+import { HealthController } from './health/health.controller';
+import { WorkspacesModule } from './workspaces/workspaces.module';
+import { LeadsModule } from './leads/leads.module';
+import { SuppressionModule } from './suppression/suppression.module';
+import { CampaignsModule } from './campaigns/campaigns.module';
+import { OutreachModule } from './outreach/outreach.module';
+import { EmailModule } from './email/email.module';
+import { UnsubscribeModule } from './unsubscribe/unsubscribe.module';
+import { WebhooksModule } from './webhooks/webhooks.module';
+import { SchedulerModule } from './scheduler/scheduler.module';
+import { InboxModule } from './inbox/inbox.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    PrismaModule,
+    WorkspacesModule,
+    LeadsModule,
+    SuppressionModule,
+    CampaignsModule,
+    OutreachModule,
+    EmailModule,
+    UnsubscribeModule,
+    WebhooksModule,
+    InboxModule,
+    SchedulerModule,
+  ],
+  controllers: [HealthController],
+})
+export class AppModule {}

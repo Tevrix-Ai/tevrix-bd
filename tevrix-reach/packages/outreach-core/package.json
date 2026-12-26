@@ -1,0 +1,11 @@
+{
+  "name": "@tevrix/outreach-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Framework-free outreach logic: dedupe, suppression, templating, send-gating, unsubscribe.",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}
