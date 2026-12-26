@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { isSuppressed, isValidEmail } from '@tevrix/outreach-core';
 
@@ -27,7 +27,19 @@ export class CampaignsService {
       include: { steps: { orderBy: { order: 'asc' }, include: { template: true } } },
     });
     if (!campaign) throw new NotFoundException('campaign not found');
-    return campaign;
+    const groups = await this.prisma.campaignMembership.groupBy({
+      by: ['stage'],
+      where: { campaignId: id },
+      _count: { _all: true },
+    });
+    return { ...campaign, stages: Object.fromEntries(groups.map((g) => [g.stage, g._count._all])) };
+  }
+
+  // Only a RUNNING campaign sends or gets follow-ups, so starting one needs something to send.
+  async setStatus(workspaceId: string, id: string, status: 'RUNNING' | 'PAUSED' | 'COMPLETED') {
+    const campaign = await this.get(workspaceId, id);
+    if (status === 'RUNNING' && !campaign.steps.length) throw new BadRequestException('add an email step first');
+    return this.prisma.campaign.update({ where: { id: campaign.id }, data: { status } });
   }
 
   // Create a campaign and its ordered steps. A step may reuse a template by id or define one inline.
@@ -37,6 +49,9 @@ export class CampaignsService {
       let order = 0;
       for (const s of steps) {
         let templateId = s.templateId;
+        if (templateId && !(await tx.template.findFirst({ where: { id: templateId, workspaceId } }))) {
+          throw new BadRequestException('template not found in this workspace');
+        }
         if (!templateId && s.template) {
           const tpl = await tx.template.create({
             data: { workspaceId, name: s.template.name, subject: s.template.subject, body: s.template.body },
@@ -72,16 +87,13 @@ export class CampaignsService {
     });
     const already = new Set(existing.map((m) => m.leadId));
 
-    let added = 0;
-    let skipped = 0;
-    for (const lead of leads) {
-      if (already.has(lead.id) || !isValidEmail(lead.email) || isSuppressed(lead.email, suppression)) {
-        skipped++;
-        continue;
-      }
-      await this.prisma.campaignMembership.create({ data: { campaignId, leadId: lead.id, stage: 'queued' } });
-      added++;
-    }
-    return { added, skipped, requested: leadIds.length };
+    const fresh = leads.filter(
+      (l) => !already.has(l.id) && isValidEmail(l.email) && !isSuppressed(l.email, suppression),
+    );
+    const { count: added } = await this.prisma.campaignMembership.createMany({
+      data: fresh.map((l) => ({ campaignId, leadId: l.id, stage: 'queued' })),
+      skipDuplicates: true,
+    });
+    return { added, skipped: leadIds.length - added, requested: leadIds.length };
   }
 }

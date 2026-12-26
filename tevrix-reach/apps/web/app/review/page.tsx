@@ -8,6 +8,7 @@ export default function ReviewQueue() {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   async function load() {
@@ -29,15 +30,32 @@ export default function ReviewQueue() {
     finally { setBusy(null); }
   }
 
+  async function sendNow() {
+    if (!workspaceId || !confirm('Send every approved email in running campaigns now?')) return;
+    setErr(null); setNote(null);
+    try {
+      const r = await api.sendApproved(workspaceId);
+      setNote(r.sent + r.failed === 0
+        ? 'Nothing to send. Approve a draft first, and check its campaign is running.'
+        : r.transport === 'dev'
+        ? `Test mode: ${r.sent} marked as sent, but no email left. Set SMTP_URL on the API to send for real.`
+        : `${r.sent} sent${r.failed ? `, ${r.failed} failed` : ''}.`);
+    } catch (e: any) { setErr(String(e.message || e)); }
+  }
+
   return (
     <>
       <div className="row-between">
         <div>
           <div className="title">Review queue</div>
-          <div className="sub">Approve a draft to make it eligible for sending. Nothing goes out until you approve it.</div>
+          <div className="sub">Approve a draft to make it eligible for sending. Only approved emails in running campaigns go out.</div>
         </div>
-        <button className="btn btn-ghost" onClick={load} disabled={loading}>{loading ? 'Loading…' : 'Refresh'}</button>
+        <div className="draft-actions">
+          <button className="btn btn-ghost" onClick={load} disabled={loading}>{loading ? 'Loading…' : 'Refresh'}</button>
+          <button className="btn" onClick={sendNow}>Send approved now</button>
+        </div>
       </div>
+      {note && <div className="banner-ok">{note}</div>}
       {err && <div className="banner-error" style={{ marginTop: 14 }}>{err}</div>}
       {!loading && drafts.length === 0 && <div className="empty">No drafts waiting. Generate drafts on a campaign to fill the queue.</div>}
       <div className="list" style={{ marginTop: 16 }}>

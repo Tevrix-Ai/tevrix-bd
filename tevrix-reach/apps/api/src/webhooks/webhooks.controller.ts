@@ -36,6 +36,7 @@ export class WebhooksController {
   private assertSigned(req: any, fallbackBody: unknown) {
     const secret = this.config.get<string>('WEBHOOK_SECRET');
     if (!secret) {
+      if (process.env.NODE_ENV === 'production') throw new UnauthorizedException('WEBHOOK_SECRET is not configured');
       this.log.warn('WEBHOOK_SECRET not set — accepting webhook without signature (dev only)');
       return;
     }

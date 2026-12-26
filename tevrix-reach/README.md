@@ -29,11 +29,11 @@ re-checked against the suppression list at the moment of sending.
 - **Send** — `POST .../send-approved` sends only approved, unsent, un-suppressed messages through the
   email transport. No `SMTP_URL` set → the **dev transport** logs and sends nothing, so the full
   pipeline runs locally without touching the network. Set `SMTP_URL` for real SMTP (nodemailer).
-- **Unsubscribe** — public `GET /u/:token` (the link in every email) suppresses the address and labels
-  the thread. **Bounces** — `POST /webhooks/email/bounce` marks the lead and suppresses the address.
+- **Unsubscribe** — public `GET /u/:token` (the link in every email) shows a button; pressing it suppresses the address.
+  Opening the link alone does nothing, because mail scanners open links. **Bounces** — `POST /webhooks/email/bounce` marks the lead and suppresses the address.
 
 ### Config (see `apps/api/.env.example`)
-`SMTP_URL` (blank = dev transport), `MAIL_FROM`, `APP_BASE_URL` (base for unsubscribe links),
+`SMTP_URL` (blank = dev transport), `MAIL_FROM`, `API_PUBLIC_URL` (base for unsubscribe links),
 `UNSUBSCRIBE_SECRET`.
 
 ## Phase 2 (sequences, scheduling, webhook auth)
@@ -54,8 +54,8 @@ re-checked against the suppression list at the moment of sending.
 `WEBHOOK_SECRET` (blank = webhook auth off, dev only).
 
 ## Phase 3 (inbound ingestion + unified inbox)
-- **Inbound ingestion** — signed `POST /webhooks/email/inbound` (an email provider's parse webhook, e.g.
-  SendGrid Inbound Parse / Postmark). It matches the reply to the right conversation (In-Reply-To
+- **Inbound ingestion** — signed `POST /webhooks/email/inbound` (JSON: `workspaceId`, `from`, `text`, optional `subject`, `inReplyTo`; SendGrid or Postmark need a small
+  adapter first, as their payloads and signatures differ). It matches the reply to the right conversation (In-Reply-To
   threading first, then the lead's latest email thread, creating the lead/thread if unknown), stores the
   INBOUND message, and **classifies** it with `classifyReply` over `stripQuotedReply`-cleaned text.
 - **Closes the loop with Phase 2** — a reply sets the conversation's `replyLabel` and moves the campaign
@@ -93,3 +93,13 @@ npm run dev:web          # http://localhost:3000
 6. CRM, integrations, billing/credits
 
 _Dashboard now runs on a live `GET /workspaces/:ws/metrics` endpoint (sent, contacted, replies, reply rate, drafts pending, leads, suppressed, replies-by-intent)._
+
+## Using it
+Leads (import a CSV) → Campaigns (write the emails) → add leads → **Start** → **Create drafts** → approve in the
+Review queue. Only approved emails in RUNNING campaigns are sent, and never to someone who has replied.
+With `SMTP_URL` blank, emails are marked as sent but nothing leaves.
+
+## Tests
+`npm test` (logic), and `npm run build -w apps/api && npm run test:e2e -w apps/api` for the whole loop against
+Postgres. CI runs both on every change here. In production set `NODE_ENV=production`: the API then refuses to
+start or accept webhooks without real `JWT_SECRET`, `UNSUBSCRIBE_SECRET` and `WEBHOOK_SECRET` values.

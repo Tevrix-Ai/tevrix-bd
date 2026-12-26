@@ -70,8 +70,37 @@ export const api = {
   thread: (ws: string, id: string) => req<Thread>(`/workspaces/${ws}/conversations/${id}`),
   setLabel: (ws: string, id: string, label: string) =>
     req(`/workspaces/${ws}/conversations/${id}/label`, { method: 'POST', body: JSON.stringify({ label }) }),
+  leads: (ws: string, search?: string) =>
+    req<Lead[]>(`/workspaces/${ws}/leads${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+  importLeads: (ws: string, leads: LeadRow[]) =>
+    req<ImportResult>(`/workspaces/${ws}/leads/import`, { method: 'POST', body: JSON.stringify({ leads }) }),
+  campaigns: (ws: string) => req<CampaignRow[]>(`/workspaces/${ws}/campaigns`),
+  campaign: (ws: string, id: string) => req<CampaignDetail>(`/workspaces/${ws}/campaigns/${id}`),
+  createCampaign: (ws: string, name: string, steps: NewStep[]) =>
+    req<{ id: string }>(`/workspaces/${ws}/campaigns`, { method: 'POST', body: JSON.stringify({ name, steps }) }),
+  setCampaignStatus: (ws: string, id: string, status: CampaignStatus) =>
+    req(`/workspaces/${ws}/campaigns/${id}/status`, { method: 'POST', body: JSON.stringify({ status }) }),
+  addLeads: (ws: string, id: string, leadIds: string[]) =>
+    req<{ added: number; skipped: number }>(`/workspaces/${ws}/campaigns/${id}/leads`, { method: 'POST', body: JSON.stringify({ leadIds }) }),
+  generateDrafts: (ws: string, id: string) =>
+    req<{ created: number; skipped: number; thinDrafts: string[] }>(`/workspaces/${ws}/campaigns/${id}/generate-drafts`, { method: 'POST' }),
+  sendApproved: (ws: string) => req<SendResult>(`/workspaces/${ws}/send-approved`, { method: 'POST' }),
   metrics: (ws: string) => req<Metrics>(`/workspaces/${ws}/metrics`),
 };
+
+export interface Lead extends LeadLite {
+  title: string | null; country: string | null; signal: string | null; emailStatus: string | null; createdAt: string;
+}
+export type LeadRow = Partial<Record<'email' | 'fullName' | 'title' | 'company' | 'domain' | 'country' | 'companySize' | 'signal', string>>;
+export interface ImportResult { created: number; duplicates: number; invalid: number; suppressed: number }
+export type CampaignStatus = 'DRAFT' | 'RUNNING' | 'PAUSED' | 'COMPLETED';
+export interface CampaignRow { id: string; name: string; status: CampaignStatus; steps: { id: string }[]; _count: { memberships: number } }
+export interface CampaignDetail {
+  id: string; name: string; status: CampaignStatus; stages: Record<string, number>;
+  steps: { id: string; order: number; delayHours: number; template: { subject: string | null; body: string } | null }[];
+}
+export interface NewStep { delayHours: number; template: { name: string; subject: string; body: string } }
+export interface SendResult { transport: string; sent: number; failed: number; held: { id: string; reason: string }[] }
 
 export interface Metrics {
   leads: number; draftsPending: number; sent: number; contacted: number;

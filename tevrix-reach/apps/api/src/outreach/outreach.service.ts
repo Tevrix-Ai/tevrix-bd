@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
+import { secretFrom } from '../config/secrets';
 import {
   renderTemplate,
   withUnsubscribeFooter,
@@ -46,8 +47,8 @@ export class OutreachService {
     if (step.platform !== 'EMAIL') throw new BadRequestException('first step is not an email step');
     if (!step.template) throw new BadRequestException('first step has no template');
 
-    const base = this.config.get<string>('APP_BASE_URL') || 'http://localhost:3000';
-    const secret = this.config.get<string>('UNSUBSCRIBE_SECRET') || 'dev-unsubscribe-secret';
+    const base = this.config.get<string>('API_PUBLIC_URL') || 'http://localhost:4000';
+    const secret = secretFrom(this.config, 'UNSUBSCRIBE_SECRET');
 
     const memberships = await this.prisma.campaignMembership.findMany({
       where: { campaignId, stage: 'queued' },
@@ -128,8 +129,8 @@ export class OutreachService {
     if (!campaign) throw new NotFoundException('campaign not found');
     if (campaign.steps.length < 2) return { created: 0, skipped: 0, note: 'no follow-up steps' };
 
-    const base = this.config.get<string>('APP_BASE_URL') || 'http://localhost:3000';
-    const secret = this.config.get<string>('UNSUBSCRIBE_SECRET') || 'dev-unsubscribe-secret';
+    const base = this.config.get<string>('API_PUBLIC_URL') || 'http://localhost:4000';
+    const secret = secretFrom(this.config, 'UNSUBSCRIBE_SECRET');
     const now = new Date();
     const stepDelays = campaign.steps.map((s) => ({ delayHours: s.delayHours }));
 

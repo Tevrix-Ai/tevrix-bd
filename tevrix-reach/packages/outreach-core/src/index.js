@@ -135,11 +135,13 @@ function withUnsubscribeFooter(body, url) {
 // Lightweight inbound triage. Highest-priority intent wins; unsubscribe always takes precedence.
 function classifyReply(text) {
   const t = String(text || '').toLowerCase();
-  if (/\b(unsubscribe|opt[\s-]?out|remove me|take me off|stop emailing|do not (contact|email))\b/.test(t)) return 'UNSUBSCRIBE';
+  if (/\b(unsubscribe|opt[\s-]?out|remove me|take me off|stop emailing|please stop|(do not|don'?t) (contact|email|message))\b/.test(t)) return 'UNSUBSCRIBE';
   if (/\b(out of office|annual leave|on leave|vacation|away until|automatic reply|auto[\s-]?reply)\b/.test(t)) return 'OUT_OF_OFFICE';
-  if (/\b(wrong person|not the right person|no longer (with|at)|not my (area|department)|you want|reach out to)\b/.test(t)) return 'WRONG_PERSON';
-  if (/\b(not (right )?now|not at this time|next (quarter|year)|circle back|maybe later|revisit|too busy)\b/.test(t)) return 'NOT_NOW';
-  if (/\b(interested|keen|let'?s (talk|chat|connect)|book|calendar|demo|call me|sounds good|tell me more|how much|pricing)\b/.test(t)) return 'INTERESTED';
+  if (/\b(wrong person|not the right person|no longer (with|at)|not my (area|department))\b/.test(t)) return 'WRONG_PERSON';
+  // Refusals before interest: "not interested" contains "interested". There is no separate label for a
+  // flat no, so it files under NOT_NOW.
+  if (/\b(not( \w+)? interested|no,? thanks|no,? thank you|not (right )?now|not at this time|next (quarter|year)|circle back|maybe later|revisit|too busy)\b/.test(t)) return 'NOT_NOW';
+  if (/\b(interested|keen|let'?s (talk|chat|connect)|book (a|some) (call|time|slot|meeting|demo)|calendar|demo|call me|sounds good|tell me more|how much|pricing)\b/.test(t)) return 'INTERESTED';
   return 'OTHER';
 }
 

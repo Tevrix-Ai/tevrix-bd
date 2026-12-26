@@ -1,41 +1,48 @@
-import { Controller, Get, Header, Param } from '@nestjs/common';
+import { Controller, Get, Header, HttpCode, Param, Post } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { verifyUnsubscribe } from '@tevrix/outreach-core';
-
 import { Public } from '../auth/public.decorator';
+import { secretFrom } from '../config/secrets';
+
+// Public: the link in every email. Opening it only shows a button, because mail scanners open links
+// on their own and would otherwise unsubscribe people who never asked. The button does the work.
 @Public()
 @Controller('u')
 export class UnsubscribeController {
   constructor(private readonly prisma: PrismaService, private readonly config: ConfigService) {}
 
-  // Public, no auth: the link in every email. The token is an HMAC of workspace + address, so a valid
-  // token is proof enough to honor the request. Adds the address to suppression and labels the thread.
+  private parse(token: string) {
+    return verifyUnsubscribe(token, secretFrom(this.config, 'UNSUBSCRIBE_SECRET'));
+  }
+
   @Get(':token')
   @Header('Content-Type', 'text/html; charset=utf-8')
-  async unsubscribe(@Param('token') token: string): Promise<string> {
-    const secret = this.config.get<string>('UNSUBSCRIBE_SECRET') || 'dev-unsubscribe-secret';
-    const parsed = verifyUnsubscribe(token, secret);
-    if (!parsed) return page('This unsubscribe link is invalid or expired.');
+  confirm(@Param('token') token: string): string {
+    if (!this.parse(token)) return page('This unsubscribe link is not valid.');
+    return page('Stop receiving emails from us?', '<form method="post"><button style="font:inherit;padding:.6rem 1.2rem;cursor:pointer">Unsubscribe</button></form>');
+  }
 
+  @Post(':token')
+  @HttpCode(200)
+  @Header('Content-Type', 'text/html; charset=utf-8')
+  async unsubscribe(@Param('token') token: string): Promise<string> {
+    const parsed = this.parse(token);
+    if (!parsed) return page('This unsubscribe link is not valid.');
     const { workspaceId, email } = parsed;
     await this.prisma.suppressionEntry.upsert({
       where: { workspaceId_value: { workspaceId, value: email } },
       update: { reason: 'unsubscribe' },
       create: { workspaceId, value: email, reason: 'unsubscribe' },
     });
-    const lead = await this.prisma.lead.findFirst({ where: { workspaceId, email } });
-    if (lead) {
-      await this.prisma.conversation.updateMany({
-        where: { workspaceId, leadId: lead.id },
-        data: { replyLabel: 'UNSUBSCRIBE' },
-      });
-    }
+    await this.prisma.conversation.updateMany({
+      where: { workspaceId, lead: { email } },
+      data: { replyLabel: 'UNSUBSCRIBE' },
+    });
     return page('You have been unsubscribed. You will not receive further emails from us.');
   }
 }
 
-function page(message: string): string {
-  const safe = message.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c] as string));
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unsubscribe</title></head><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#1a1a1a"><p>${safe}</p></body></html>`;
+function page(message: string, extra = ''): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Unsubscribe</title></head><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#1a1a1a"><p>${message}</p>${extra}</body></html>`;
 }

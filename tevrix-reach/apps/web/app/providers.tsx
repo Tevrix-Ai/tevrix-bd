@@ -15,7 +15,7 @@ export const useWorkspace = () => useContext(Ctx);
 
 const NAV = [
   { group: 'Workspace', items: [{ href: '/', label: 'Dashboard' }] },
-  { group: 'Outreach', items: [{ href: '/review', label: 'Review queue' }, { href: '/inbox', label: 'Inbox' }] },
+  { group: 'Outreach', items: [{ href: '/leads', label: 'Leads' }, { href: '/campaigns', label: 'Campaigns' }, { href: '/review', label: 'Review queue' }, { href: '/inbox', label: 'Inbox' }] },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
