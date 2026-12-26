@@ -143,6 +143,39 @@ function classifyReply(text) {
   return 'OTHER';
 }
 
+// Decide whether a campaign member is due for their next sequence step. Follow-ups stop the moment
+// someone replies, never stack a second pending draft, and wait out the step's delay since the last send.
+// The first step (sentCount 0) is generateDrafts' job, not a follow-up.
+function planFollowup(input) {
+  input = input || {};
+  const steps = input.steps || [];
+  const sentCount = input.sentCount || 0;
+  const now = input.now instanceof Date ? input.now : new Date();
+  if (input.replied) return { due: false, reason: 'replied' };
+  if (input.hasOpenDraft) return { due: false, reason: 'draft_pending' };
+  if (sentCount === 0) return { due: false, reason: 'not_started' };
+  if (sentCount >= steps.length) return { due: false, reason: 'sequence_complete' };
+  const last = input.lastSentAt ? new Date(input.lastSentAt).getTime() : null;
+  if (last === null || Number.isNaN(last)) return { due: false, reason: 'no_last_send' };
+  const next = steps[sentCount];
+  const dueAt = new Date(last + (Number(next.delayHours) || 0) * 3600 * 1000);
+  if (now.getTime() < dueAt.getTime()) return { due: false, reason: 'waiting', dueAt };
+  return { due: true, stepIndex: sentCount, dueAt };
+}
+
+// Timing-safe HMAC-SHA256 verification for an inbound provider webhook. Accepts "sha256=<hex>" or a
+// bare hex digest. No secret, no header, or any mismatch -> false (never throws).
+function verifyWebhookSignature(rawBody, header, secret) {
+  if (!secret || typeof header !== 'string' || !header) return false;
+  const body = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody == null ? '' : rawBody), 'utf8');
+  const expected = crypto.createHmac('sha256', String(secret)).update(body).digest('hex');
+  const provided = header.indexOf('sha256=') === 0 ? header.slice(7) : header;
+  const a = Buffer.from(provided, 'hex');
+  const b = Buffer.from(expected, 'hex');
+  if (a.length === 0 || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 module.exports = {
   normalizeEmail,
   domainOf,
@@ -157,4 +190,6 @@ module.exports = {
   unsubscribeUrl,
   withUnsubscribeFooter,
   classifyReply,
+  planFollowup,
+  verifyWebhookSignature,
 };

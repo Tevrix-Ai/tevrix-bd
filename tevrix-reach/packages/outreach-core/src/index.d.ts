@@ -59,3 +59,16 @@ export function verifyUnsubscribe(token: string, secret: string): { workspaceId:
 export function unsubscribeUrl(baseUrl: string, workspaceId: string, email: string, secret: string): string;
 export function withUnsubscribeFooter(body: string, url: string): string;
 export function classifyReply(text: string): ReplyLabel;
+
+export interface FollowupStep { order?: number; delayHours?: number; platform?: string; }
+export interface FollowupInput {
+  steps: FollowupStep[];
+  sentCount: number;
+  lastSentAt?: Date | string | null;
+  now?: Date;
+  replied?: boolean;
+  hasOpenDraft?: boolean;
+}
+export interface FollowupPlan { due: boolean; reason?: string; stepIndex?: number; dueAt?: Date; }
+export function planFollowup(input: FollowupInput): FollowupPlan;
+export function verifyWebhookSignature(rawBody: Buffer | string, header: string, secret: string): boolean;

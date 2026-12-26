@@ -36,6 +36,23 @@ re-checked against the suppression list at the moment of sending.
 `SMTP_URL` (blank = dev transport), `MAIL_FROM`, `APP_BASE_URL` (base for unsubscribe links),
 `UNSUBSCRIBE_SECRET`.
 
+## Phase 2 (sequences, scheduling, webhook auth)
+- **Sequence follow-ups** — `POST .../campaigns/:id/generate-followups` advances members to their next
+  email step when it is due. Follow-ups are still **draft-first** (next step created as a draft for
+  review), stop the moment a lead replies or unsubscribes, never stack a second pending draft, and
+  respect each step's `delayHours` since the last send. The decision lives in `planFollowup` (core, tested).
+- **Scheduler** — a BullMQ repeatable job (`SchedulerService`) runs the pipeline every
+  `SCHEDULER_INTERVAL_MINUTES`: for each workspace it generates due follow-ups for RUNNING campaigns,
+  then sends approved, unsent mail. It never approves anything itself. No `REDIS_URL`, or
+  `SCHEDULER_ENABLED=false`, and it stays off — the manual endpoints still work.
+- **Webhook signature verification** — `POST /webhooks/email/bounce` now requires an HMAC-SHA256 of the
+  raw body in `X-Tevrix-Signature` when `WEBHOOK_SECRET` is set (`verifyWebhookSignature`, core, tested,
+  timing-safe). With no secret set the check is skipped (dev only, logged).
+
+### Config (Phase 2)
+`REDIS_URL`, `SCHEDULER_ENABLED` (default on), `SCHEDULER_INTERVAL_MINUTES` (default 10),
+`WEBHOOK_SECRET` (blank = webhook auth off, dev only).
+
 ## Prerequisites
 Node 20+, Docker Desktop.
 
@@ -56,7 +73,7 @@ npm run dev:web          # http://localhost:3000
 
 ## Next phases
 1. ~~Lead store + email outreach pipeline~~ ✅ done (Phase 1)
-2. Sequence follow-ups (steps beyond the first), send scheduling via BullMQ, provider webhook signature verification
-3. Agents (research / outreach / reply) + unified inbox
+2. ~~Sequence follow-ups, BullMQ scheduling, webhook signature verification~~ ✅ done (Phase 2)
+3. Inbound email ingestion + reply classification into a unified inbox; agents (research / outreach / reply)
 4. X API, WhatsApp API, website intent
 5. CRM, integrations, billing/credits

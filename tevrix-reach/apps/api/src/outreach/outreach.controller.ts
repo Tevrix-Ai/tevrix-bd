@@ -10,6 +10,11 @@ export class OutreachController {
     return this.outreach.generateDrafts(workspaceId, id);
   }
 
+  @Post('campaigns/:id/generate-followups')
+  followups(@Param('workspaceId') workspaceId: string, @Param('id') id: string) {
+    return this.outreach.generateFollowups(workspaceId, id);
+  }
+
   @Get('review-queue')
   queue(@Param('workspaceId') workspaceId: string) {
     return this.outreach.reviewQueue(workspaceId);

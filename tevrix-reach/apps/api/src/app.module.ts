@@ -10,6 +10,7 @@ import { OutreachModule } from './outreach/outreach.module';
 import { EmailModule } from './email/email.module';
 import { UnsubscribeModule } from './unsubscribe/unsubscribe.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
+import { SchedulerModule } from './scheduler/scheduler.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { WebhooksModule } from './webhooks/webhooks.module';
     EmailModule,
     UnsubscribeModule,
     WebhooksModule,
+    SchedulerModule,
   ],
   controllers: [HealthController],
 })

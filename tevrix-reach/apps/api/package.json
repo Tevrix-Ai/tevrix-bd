@@ -20,7 +20,8 @@
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "@tevrix/outreach-core": "*",
-    "nodemailer": "^6.9.14"
+    "nodemailer": "^6.9.14",
+    "bullmq": "^5.34.0"
   },
   "devDependencies": {
     "@nestjs/cli": "^10.4.0",
