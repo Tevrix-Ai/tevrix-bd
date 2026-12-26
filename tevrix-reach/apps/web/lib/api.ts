@@ -70,6 +70,12 @@ export const api = {
   thread: (ws: string, id: string) => req<Thread>(`/workspaces/${ws}/conversations/${id}`),
   setLabel: (ws: string, id: string, label: string) =>
     req(`/workspaces/${ws}/conversations/${id}/label`, { method: 'POST', body: JSON.stringify({ label }) }),
+  metrics: (ws: string) => req<Metrics>(`/workspaces/${ws}/metrics`),
 };
+
+export interface Metrics {
+  leads: number; draftsPending: number; sent: number; contacted: number;
+  replied: number; suppressed: number; replyRate: number; byLabel: Record<string, number>;
+}
 
 export const LABELS: ReplyLabel[] = ['INTERESTED', 'NOT_NOW', 'WRONG_PERSON', 'UNSUBSCRIBE', 'OUT_OF_OFFICE', 'OTHER'];

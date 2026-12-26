@@ -13,6 +13,7 @@ import { UnsubscribeModule } from './unsubscribe/unsubscribe.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
 import { SchedulerModule } from './scheduler/scheduler.module';
 import { InboxModule } from './inbox/inbox.module';
+import { MetricsModule } from './metrics/metrics.module';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { InboxModule } from './inbox/inbox.module';
     UnsubscribeModule,
     WebhooksModule,
     InboxModule,
+    MetricsModule,
     SchedulerModule,
   ],
   controllers: [HealthController],
