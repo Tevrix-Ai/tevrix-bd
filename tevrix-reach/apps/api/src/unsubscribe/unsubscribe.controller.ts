@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { verifyUnsubscribe } from '@tevrix/outreach-core';
 
+import { Public } from '../auth/public.decorator';
+@Public()
 @Controller('u')
 export class UnsubscribeController {
   constructor(private readonly prisma: PrismaService, private readonly config: ConfigService) {}

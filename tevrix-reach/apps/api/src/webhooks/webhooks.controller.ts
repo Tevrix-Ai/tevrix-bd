@@ -20,6 +20,8 @@ class InboundDto {
   @IsOptional() @IsString() inReplyTo?: string;
 }
 
+import { Public } from '../auth/public.decorator';
+@Public()
 @Controller('webhooks/email')
 export class WebhooksController {
   private readonly log = new Logger('WebhooksController');
