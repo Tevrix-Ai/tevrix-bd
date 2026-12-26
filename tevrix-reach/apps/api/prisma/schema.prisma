@@ -175,11 +175,14 @@ model Conversation {
   lead        Lead?     @relation(fields: [leadId], references: [id])
   leadId      String?
   platform    Platform
+  campaignId  String?
   assignedTo  String?
   replyLabel  ReplyLabel?
   updatedAt   DateTime  @updatedAt
 
   messages Message[]
+
+  @@index([workspaceId, leadId, platform, campaignId])
 }
 
 model Message {
@@ -189,12 +192,19 @@ model Message {
   account        ChannelAccount?  @relation(fields: [accountId], references: [id])
   accountId      String?
   direction      MessageDirection
+  subject        String?
   body           String
   // review queue: drafts wait for a human before send
   isDraft        Boolean          @default(true)
   approvedAt     DateTime?
   sentAt         DateTime?
+  failedAt       DateTime?
+  error          String?
+  providerMessageId String?
+  stepOrder      Int?
   createdAt      DateTime         @default(now())
+
+  @@index([isDraft, approvedAt, sentAt])
 }
 
 model PipelineStage {

@@ -10,6 +10,32 @@ Multi-channel outbound platform (compliant build). Monorepo: a NestJS API and a 
 - `apps/api` — NestJS + Prisma with the full data model, health + workspaces endpoints
 - `apps/web` — Next.js shell in the Tevrix design tokens
 
+## Phase 1 (lead store + compliant email outreach)
+Everything here is **draft-first**: nothing is emailed until a human approves it, and every send is
+re-checked against the suppression list at the moment of sending.
+
+- `packages/outreach-core` — framework-free, fully unit-tested logic shared by the API and the send
+  worker: email normalization/validation, suppression matching (exact address or whole domain),
+  lead dedupe, template rendering, the send-gate (`canSend` / `selectSendable`), stateless
+  one-click unsubscribe (HMAC), and lightweight reply classification. Run `npm test`.
+- **Leads** — `POST /workspaces/:ws/leads/import` dedupes against the workspace and within the batch,
+  drops invalid addresses, and skips anyone suppressed. `GET .../leads` lists/searches.
+- **Suppression** — `GET/POST /workspaces/:ws/suppression`. Store an address or a whole `@domain`.
+- **Campaigns** — `POST /workspaces/:ws/campaigns` (name + ordered steps; a step reuses a template or
+  defines one inline). `POST .../campaigns/:id/leads` queues leads (skips suppressed / no-email / dupes).
+- **Drafts & review** — `POST .../campaigns/:id/generate-drafts` builds first-step email drafts
+  (placeholders filled from the lead, unsubscribe footer appended). `GET .../review-queue` shows them;
+  `POST .../messages/:id/approve` and `.../reject` clear the queue.
+- **Send** — `POST .../send-approved` sends only approved, unsent, un-suppressed messages through the
+  email transport. No `SMTP_URL` set → the **dev transport** logs and sends nothing, so the full
+  pipeline runs locally without touching the network. Set `SMTP_URL` for real SMTP (nodemailer).
+- **Unsubscribe** — public `GET /u/:token` (the link in every email) suppresses the address and labels
+  the thread. **Bounces** — `POST /webhooks/email/bounce` marks the lead and suppresses the address.
+
+### Config (see `apps/api/.env.example`)
+`SMTP_URL` (blank = dev transport), `MAIL_FROM`, `APP_BASE_URL` (base for unsubscribe links),
+`UNSUBSCRIBE_SECRET`.
+
 ## Prerequisites
 Node 20+, Docker Desktop.
 
@@ -29,7 +55,8 @@ npm run dev:web          # http://localhost:3000
 ```
 
 ## Next phases
-1. Lead store + email outreach pipeline (campaign engine, review console)
-2. Agents (research / outreach / reply) + unified inbox
-3. X API, WhatsApp API, website intent
-4. CRM, integrations, billing/credits
+1. ~~Lead store + email outreach pipeline~~ ✅ done (Phase 1)
+2. Sequence follow-ups (steps beyond the first), send scheduling via BullMQ, provider webhook signature verification
+3. Agents (research / outreach / reply) + unified inbox
+4. X API, WhatsApp API, website intent
+5. CRM, integrations, billing/credits
