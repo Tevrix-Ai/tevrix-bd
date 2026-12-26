@@ -27,7 +27,7 @@ var UI_FULL_STAGES = { drafted: 1, approved: 1, replied: 1 };
 var UI_LONG_FIELDS = ['email_1', 'follow_up_1', 'follow_up_2', 'linkedin_note', 'dossier',
   'reviewer_notes', 'reply_text', 'reply_draft', 'subject', 'fit_reason'];
 // Leads columns no console screen shows. Leaving them out makes the state a good deal smaller.
-var UI_LEAD_SKIP = ['job_urls', 'people_found', 'pattern', 'ceo_name', 'email_source'];
+var UI_LEAD_SKIP = ['job_urls', 'people_found', 'pattern', 'ceo_name', 'email_source', 'claimed_by'];
 var UI_SET_STAGES = { replied: 1, demo: 1, beta: 1, won: 1, lost: 1, dnc: 1, finished: 1 };
 var UI_LABELS = ['interested', 'not_now', 'wrong_person', 'unsubscribe', 'out_of_office', 'other'];
 // Function names as they are in Code.gs. sendNow and checkNow are the menu versions of the timers'
@@ -294,6 +294,9 @@ function uiSendable_(t, i, company) {
   var raw = uiStr_(uiGet_(t, i, 'country')), country = raw.toLowerCase();
   if (typeof COUNTRY_TZ !== 'undefined' && !COUNTRY_TZ[country]) {
     throw new Error('The sender does not know the country "' + raw + '" for ' + company + ', so it would never send. Fix the country first.');
+  }
+  if (typeof COUNTRY_LISTED !== 'undefined' && !COUNTRY_LISTED(country, uiSettings_().SEND_COUNTRIES)) {
+    throw new Error(raw + ' is not on the country list (SEND_COUNTRIES in Settings), so ' + company + ' would not be emailed. Send it on LinkedIn, or skip it.');
   }
   if (typeof NO_AUTO_SEND !== 'undefined' && NO_AUTO_SEND.indexOf(country) !== -1) {
     throw new Error(company + ' is in Germany, Austria or the Netherlands. Email them by hand, or send it on LinkedIn.');
@@ -1041,6 +1044,9 @@ function uiRunSummary_(action, sh, start) {
       ' sent back to Review because the address could not be proven: see the note on the draft.';
     if (c('text_changed')) msg += ' ' + many(c('text_changed'), 'email was', 'emails were') +
       ' held back because the text changed after approval: see the note on the lead.';
+    var back = c('country_blocked') + c('duplicate_blocked') + c('evidence_missing');
+    if (back) msg += ' ' + many(back, 'draft was', 'drafts were') +
+      ' sent back to Review (country not on the list, a duplicate, or no source for a fact): see the note on the draft.';
     if (String(s.NEW_EMAILS_HELD).toUpperCase() === 'TRUE' || s.NEW_EMAILS_HELD === true) {
       msg += ' First emails to new addresses are on hold after bounces (NEW_EMAILS_HELD); follow-ups still go.';
     }

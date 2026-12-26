@@ -22,7 +22,7 @@ const GLOBALS = ['SpreadsheetApp', 'Session', 'CacheService', 'LockService', 'Ut
 // Tables Web.gs borrows from Code.gs when both sit in one Apps Script project: the countries the sender
 // knows, will not send to, or needs a postal address for, and the fingerprint of an approved email.
 // Without them an approve would skip those checks.
-const CODE_TABLES = ['COUNTRY_TZ', 'US_COUNTRIES', 'NO_AUTO_SEND', 'PRINT_FIELDS', 'TEXT_PRINT'];
+const CODE_TABLES = ['COUNTRY_TZ', 'COUNTRY_LISTED', 'US_COUNTRIES', 'NO_AUTO_SEND', 'PRINT_FIELDS', 'TEXT_PRINT'];
 
 export function codeTables() {
   const code = read('../apps-script/Code.gs');

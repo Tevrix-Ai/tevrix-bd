@@ -10,7 +10,7 @@
 
 var TAB = {
   OUTREACH: 'Outreach', LEADS: 'Leads', LINKEDIN: 'LinkedIn', DNC: 'Do not contact',
-  LOG: 'Log', SETTINGS: 'Settings'
+  LOG: 'Log', SETTINGS: 'Settings', EVIDENCE: 'Evidence'
 };
 
 // Kept in sync with schema/headers.json by tests/test_schema.py.
@@ -23,10 +23,12 @@ var HEADERS = {
     'email_source', 'email_proof', 'verify_result', 'bounce_type', 'approved_text'],
   'Leads': ['lead_id', 'found_at', 'source', 'segment', 'company', 'domain', 'website', 'country', 'company_size',
     'open_roles', 'roles_sample', 'signal', 'job_urls', 'ceo_name', 'contact_name', 'contact_title', 'email',
-    'email_source', 'email_status', 'pattern', 'people_found', 'status', 'notes'],
+    'email_source', 'email_status', 'pattern', 'people_found', 'status', 'notes', 'claimed_by'],
   'LinkedIn': ['date', 'founder', 'name', 'title', 'company', 'search_link', 'note', 'sent', 'accepted', 'lead_id'],
   'Do not contact': ['value', 'reason', 'added_at', 'source'],
   'Log': ['time', 'mailbox', 'action', 'lead_id', 'detail'],
+  // One row per fact used in an email: where it came from and the exact words there.
+  'Evidence': ['lead_id', 'company', 'used_in', 'claim', 'source_url', 'source_date', 'exact_words', 'added_at', 'added_by'],
   // Rules Claude follows. The Monday report proposes rows; founders approve them in the console.
   'Playbook': ['id', 'added_at', 'type', 'rule', 'evidence', 'source', 'status', 'decided_at', 'decided_by'],
   'Settings': ['key', 'value', 'notes']
@@ -47,6 +49,15 @@ var COUNTRY_TZ = {
 var US_COUNTRIES = ['united states', 'us', 'usa'];
 // Opt-in EU countries are emailed by hand only.
 var NO_AUTO_SEND = ['germany', 'de', 'austria', 'at', 'netherlands', 'nl', 'the netherlands'];
+
+// Is this country on the founder's list (Settings SEND_COUNTRIES, e.g. "UK, Ireland, India")? A blank list allows every
+// country above. Names for the same place count as one: UK, United Kingdom, England. Web.gs uses it too, so the same
+// one-statement rule as below applies.
+var COUNTRY_LISTED = function (country, list) {
+  var key = function (c) { c = String(c === null || c === undefined ? '' : c).trim().toLowerCase(); return COUNTRY_TZ.hasOwnProperty(c) ? COUNTRY_TZ[c] : c }
+  var allowed = String(list === null || list === undefined ? '' : list).split(/[,;\n]/).map(key).filter(String)
+  return !allowed.length || allowed.indexOf(key(country)) >= 0
+};
 
 // The parts of a row a founder approves, and a short fingerprint of one part. Web.gs uses both too (the console on
 // Cloudflare copies them from here), so each must stay one statement ending in ";" at the end of a line. The Sheet may
@@ -326,6 +337,10 @@ function sendSequence_(t, r, kind, S, dnc, testMode, ignoreWindow) {
   }
   var tz = COUNTRY_TZ[country];
   if (!tz) return skip_(t, r, 'Unknown country "' + t.get(r, 'country') + '": use a country from the time-zone table.');
+  if (!COUNTRY_LISTED(country, S.SEND_COUNTRIES)) {
+    var off = t.get(r, 'country') + ' is not on the country list (SEND_COUNTRIES in Settings).';
+    return kind === 'first' ? backToReview_(t, r, off, 'country_blocked') : skip_(t, r, 'FOLLOW-UP HELD: ' + off);
+  }
   if (!ignoreWindow && !inWindow_(tz, S)) return false;
 
   var subject = String(t.get(r, 'subject')).trim();
@@ -338,6 +353,11 @@ function sendSequence_(t, r, kind, S, dnc, testMode, ignoreWindow) {
   if (kind === 'first') {
     body = t.get(r, 'email_1'); next = 'sent_1'; stamp = 'sent_1_at';
     if (!subject || !body) return skip_(t, r, 'Subject or email_1 is empty.');
+    var twin = truthy_(S.BLOCK_DUPLICATES) ? twinRow_(t, r) : 0;
+    if (twin) return backToReview_(t, r, 'row ' + twin + ' is already writing to this company or address. Skip one of the two.', 'duplicate_blocked');
+    var proof = truthy_(S.EVIDENCE_REQUIRED) ? evidenceFor_(lid) : 'ok';
+    if (proof === 'no tab') return skip_(t, r, 'NOT SENT: EVIDENCE_REQUIRED is on, but the Sheet has no Evidence tab with the right columns.');
+    if (proof === 'none') return backToReview_(t, r, 'the Evidence tab has no source for email 1 (a link and the exact words).', 'evidence_missing');
     if (!testMode) {
       var gate = addressGate_(t, r, email, S, dnc);
       if (!gate.ok) return backToReview_(t, r, gate.why);
@@ -375,6 +395,38 @@ function sendSequence_(t, r, kind, S, dnc, testMode, ignoreWindow) {
   t.set(r, 'stage', next);
   log_('sent_' + kind, lid, (testMode ? '[TEST to ' + S.TEST_RECIPIENT + '] ' : '') + email + ' | ' + subject);
   return true;
+}
+
+// ------------------------------------------------------------------ duplicates and evidence
+
+/**
+ * Two research runs that overlap can each draft the same company. The row of another draft for this lead or address
+ * that has gone out, or is approved and higher up; 0 if there is none. A lead whose other address bounced may be tried
+ * again at a new one.
+ */
+function twinRow_(t, r) {
+  var norm = function (row, col) { return String(t.get(row, col)).trim().toLowerCase(); };
+  var lid = norm(r, 'lead_id'), email = norm(r, 'email');
+  for (var o = 2; o <= t.lastRow; o++) {
+    if (o === r) continue;
+    var sameAddress = email && norm(o, 'email') === email;
+    if (!sameAddress && !(lid && norm(o, 'lead_id') === lid && !t.get(o, 'bounced_at'))) continue;
+    if (t.get(o, 'sent_1_at') || (o < r && norm(o, 'stage') === 'approved')) return o;
+  }
+  return 0;
+}
+
+/** 'ok' if the Evidence tab has a source for a fact in this lead's email_1, 'none' if not, 'no tab' if it cannot say. */
+function evidenceFor_(leadId) {
+  var t;
+  try { t = table_(TAB.EVIDENCE); } catch (e) { return 'no tab'; }
+  if (['lead_id', 'used_in', 'source_url', 'exact_words'].some(function (c) { return !t.has(c); })) return 'no tab';
+  var lid = String(leadId || '').trim();
+  for (var r = 2; lid && r <= t.lastRow; r++) {
+    if (String(t.get(r, 'lead_id')).trim() === lid && /\bemail_1\b/.test(String(t.get(r, 'used_in'))) &&
+      /^https?:\/\/\S+/i.test(String(t.get(r, 'source_url')).trim()) && String(t.get(r, 'exact_words')).trim()) return 'ok';
+  }
+  return 'none';
 }
 
 // ------------------------------------------------------------------ approved text

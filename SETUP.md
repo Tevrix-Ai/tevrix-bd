@@ -43,6 +43,13 @@ Do these in order. Nothing sends to a real lead until step 17 (TEST_MODE stays T
 14. **Booking page**: in the BD Google Calendar, *Create → Appointment schedule*, 15 minutes → copy the booking link into `BOOKING_LINK`.
     - **Address check (free, optional)**: make an account at reoon.com/email-verifier (20 free checks a day and 100 at sign-up; they open API access after a short account review) and add its key as `REOON_API_KEY` in *Project Settings → Script Properties*. Every first email's address is then checked just before it goes out. The address is sent to Reoon for that. If the Log shows `verify_error`, the key or the credits need a look; sending carries on meanwhile.
     - **Standard reply (optional)**: add two rows to **Settings**. `STANDARD_REPLY` is your answer to an interested lead, with `{first_name}` and `{booking_link}` where those go. `STANDARD_REPLY_PARTNER` is the same for commission agents; leave it out and their replies wait for you. `STANDARD_REPLY_ON` is the switch for both. Try it first with TEST_MODE = TRUE: put `[standard reply]` in `reply_draft` and `interested` in `reply_label` on a test row that has a reply, then *Send now*. Also run Claude's replies task every hour instead of once in the evening, or a lead still waits until then.
+    - **Phase 2 safety checks (optional)**: each does nothing until you switch it on. Switch them on one at a time, on a copy of the Sheet or with TEST_MODE = TRUE first.
+        1. *Only approved text is sent*: add the header `approved_text` in the first empty column of **Outreach**.
+        2. *Country list*: add `SEND_COUNTRIES` to **Settings**, e.g. `UK, Ireland, India`.
+        3. *No company twice*: add the header `claimed_by` in the first empty column of **Leads**, and `BLOCK_DUPLICATES` = TRUE to **Settings**.
+        4. *Evidence*: add a tab named **Evidence** with this first row: `lead_id`, `company`, `used_in`, `claim`, `source_url`, `source_date`, `exact_words`, `added_at`, `added_by`. When drafts made before that day have been sent or skipped, add `EVIDENCE_REQUIRED` = TRUE to **Settings**.
+
+        Numbers 3 and 4 also need the current `claude/research_prompt.md` and `claude/partner_prompt.md` pasted into the scheduled tasks.
 15. **Founders**: review `claude/angles.md`, mark the angles you approve, and confirm the six items at its top (name, one-line promise, proof point, role fit, price, candidate disclosure). Record a 60-second proof video.
 
 ### First run and test
