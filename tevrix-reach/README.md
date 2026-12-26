@@ -90,4 +90,6 @@ npm run dev:web          # http://localhost:3000
 3. ~~Inbound email ingestion + reply classification into a unified inbox~~ ✅ done (Phase 3)
 4. ~~Auth + multi-user~~ ✅ done (Phase 4): email/password + JWT, a global guard that enforces workspace membership on every `:workspaceId` route, web login; agents (research / outreach / reply) next
 5. X API, WhatsApp API, website intent
-6. CRM, integrations, billing/credits, KPI/metrics endpoint for the dashboard
+6. CRM, integrations, billing/credits
+
+_Dashboard now runs on a live `GET /workspaces/:ws/metrics` endpoint (sent, contacted, replies, reply rate, drafts pending, leads, suppressed, replies-by-intent)._
