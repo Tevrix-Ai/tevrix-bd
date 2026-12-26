@@ -22,3 +22,58 @@ body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,
 .val{font-size:26px;font-weight:650;letter-spacing:-.6px;margin-top:12px;font-variant-numeric:tabular-nums}
 .delta{font-size:11.5px;font-weight:600;color:var(--green);margin-top:4px}
 .note{margin-top:20px;color:var(--muted);font-size:12.5px;background:var(--panel);border:1px dashed var(--line);border-radius:12px;padding:16px}
+
+/* ---------- Phase: functional UI ---------- */
+a{color:inherit;text-decoration:none}
+.row-between{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.banner-error{background:rgba(226,74,74,.08);border:1px solid rgba(226,74,74,.4);color:#f0a3a3;border-radius:10px;padding:10px 12px;font-size:12.5px}
+.empty{color:var(--muted);font-size:12.5px;background:var(--panel);border:1px dashed var(--line);border-radius:12px;padding:20px;text-align:center}
+
+/* inputs + buttons */
+.ws-select{width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:7px 9px;font-size:12.5px}
+.btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:8px;padding:7px 12px;font-size:12.5px;font-weight:600;cursor:pointer}
+.btn:disabled{opacity:.5;cursor:default}
+.btn-primary{background:var(--accent);border-color:var(--accent);color:#1a0f03}
+.btn-ghost{background:transparent;color:var(--muted)}
+.btn-ghost:hover{color:var(--text)}
+.btn-danger{background:transparent;border-color:rgba(226,74,74,.5);color:#e88}
+
+/* review queue */
+.list{display:flex;flex-direction:column;gap:12px}
+.draft{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.draft-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.draft-to{font-weight:600}
+.draft-meta{color:var(--muted);font-size:12px;margin-top:2px}
+.draft-actions{display:flex;gap:8px;flex-shrink:0}
+.draft-subject{font-weight:600;margin-top:12px;font-size:13px}
+.draft-body{white-space:pre-wrap;font-family:inherit;color:var(--muted);font-size:12.5px;line-height:1.55;margin:8px 0 0;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:12px}
+
+/* inbox */
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.chip{border:1px solid var(--line);background:var(--panel2);color:var(--muted);border-radius:999px;padding:5px 12px;font-size:11.5px;font-weight:600;cursor:pointer}
+.chip.on{background:var(--panel3);color:var(--text);border-color:var(--accent)}
+.inbox-grid{display:grid;grid-template-columns:minmax(300px,380px) 1fr;gap:16px;margin-top:16px;align-items:start}
+.convo{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:11px 13px;cursor:pointer}
+.convo.active{border-color:var(--accent);background:var(--panel2)}
+.convo-who{font-weight:600}
+.convo-snip{color:var(--muted);font-size:12px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.convo-snip .dir{color:var(--muted2);font-weight:700;margin-right:3px}
+.convo-co{color:var(--muted2);font-size:11px;margin-top:3px}
+.thread{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;min-height:300px}
+.msgs{display:flex;flex-direction:column;gap:12px}
+.msg{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2)}
+.msg.in{border-left:2px solid var(--blue)}
+.msg.out{border-left:2px solid var(--accent)}
+.msg-meta{color:var(--muted2);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.msg-subject{font-weight:600;margin-top:6px;font-size:12.5px}
+.msg-body{white-space:pre-wrap;font-family:inherit;color:var(--muted);font-size:12.5px;line-height:1.55;margin:6px 0 0}
+
+/* intent badges */
+.badge{font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:999px;white-space:nowrap;text-transform:uppercase;letter-spacing:.03em}
+.badge-none{background:var(--panel3);color:var(--muted2)}
+.badge-interested{background:rgba(52,194,126,.14);color:var(--green)}
+.badge-not_now{background:rgba(91,155,240,.14);color:var(--blue)}
+.badge-wrong_person{background:rgba(139,124,240,.14);color:var(--violet)}
+.badge-unsubscribe{background:rgba(226,74,74,.14);color:#e88}
+.badge-out_of_office{background:rgba(245,134,31,.14);color:var(--accent)}
+.badge-other{background:var(--panel3);color:var(--muted)}
