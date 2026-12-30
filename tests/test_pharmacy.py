@@ -3,8 +3,9 @@ import json
 import re
 
 import pytest
+import yaml
 
-from bd.config import load_config
+from bd.config import ROOT, load_config
 from bd.pharmacy import build, messages, parse, phone, queries, render, slug
 
 CFG = load_config()
@@ -26,6 +27,15 @@ def write(tmp_path, rows):
 def test_queries_cover_every_area_once():
     q = queries(CFG)
     assert "medical store in Kakadeo, Kanpur, Uttar Pradesh" in q and len(q) == len(set(q)) == 40
+    assert len(queries(CFG, "Kanpur")) == 20 and all("Kanpur" in x for x in queries(CFG, "Kanpur"))
+
+
+def test_workflow_offers_every_city_and_refuses_a_public_repo():
+    text = (ROOT / ".github" / "workflows" / "pharmacies.yml").read_text(encoding="utf-8")
+    job = yaml.safe_load(text)
+    options = job[True]["workflow_dispatch"]["inputs"]["city"]["options"]      # YAML reads the key `on` as True
+    assert options == [c["city"] for c in CFG["pharmacy"]["cities"]] + ["all"]
+    assert "exit 1" in job["jobs"]["pharmacies"]["steps"][0]["run"]
 
 
 @pytest.mark.parametrize("raw,want", [("098123 45678", ("+919812345678", "mobile")), ("+91 512 234 5678", ("+915122345678", "landline")),

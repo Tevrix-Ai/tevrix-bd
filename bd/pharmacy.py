@@ -25,10 +25,11 @@ QR_BLANK = ('<svg viewBox="0 0 100 100" aria-hidden="true"><rect x="3" y="3" wid
             'font-size="11">Your QR code</text><text x="50" y="62" text-anchor="middle" font-size="11">goes here</text></svg>')
 
 
-def queries(cfg: dict) -> list[str]:
+def queries(cfg: dict, city: str = "all") -> list[str]:
     """One query per term x area. Maps returns only the first results for a search, so ask by locality."""
     p = cfg["pharmacy"]
-    return [f"{t} in {a}, {c['city']}, {c['state']}" for c in p["cities"] for a in c["areas"] for t in p["terms"]]
+    return [f"{t} in {a}, {c['city']}, {c['state']}" for c in p["cities"]
+            if city.lower() in ("all", c["city"].lower()) for a in c["areas"] for t in p["terms"]]
 
 
 def phone(value: str) -> tuple[str, str]:

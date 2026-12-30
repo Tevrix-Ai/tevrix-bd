@@ -197,7 +197,7 @@ def cmd_pharmacy(args, cfg):
 def cmd_pharmacy_queries(args, cfg):
     from .pharmacy import queries
 
-    text = "\n".join(queries(cfg)) + "\n"
+    text = "\n".join(queries(cfg, args.city)) + "\n"
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
     else:
@@ -251,6 +251,7 @@ def main(argv=None):
     ph.add_argument("--blocked", help="file of phones or lead ids never to contact, one per line")
     pq = sub.add_parser("pharmacy-queries")
     pq.add_argument("--out")
+    pq.add_argument("--city", default="all")
     sub.add_parser("check-sheet")
     args = p.parse_args(argv)
     cfg = load_config()
