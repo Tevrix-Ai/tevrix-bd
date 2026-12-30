@@ -297,3 +297,17 @@ osint:
 verify:
   apify_actor: pnda~email-finder   # keep the actor ID here; it is new and may move
   batch_size: 10                   # first 10 persons per run are free on the free plan
+
+# Medical-store website outreach (bd/pharmacy.py). Add a city only when someone can visit shops there: TRAI bars promotional calls from
+# ordinary 10-digit numbers, and WhatsApp needs the owner's yes first.
+pharmacy:
+  terms: [medical store, chemist]
+  rule_states: [Uttar Pradesh]     # states where the opening line may mention the FSDA website direction
+  categories: [pharmacy, chemist, drug store, medical store, medical supply store]
+  exclude: [apollo pharmacy, medplus, netmeds, tata 1mg, 1mg, wellness forever, frank ross, reliance, truemeds,
+            jan aushadhi, janaushadhi, amrit pharmacy, government, govt, district hospital, chc, phc, cghs, esic, railway]
+  cities:
+    - {city: Kanpur,  state: Uttar Pradesh, areas: [Kakadeo, Swaroop Nagar, Kidwai Nagar, Govind Nagar, Kalyanpur,
+         Birhana Road, Parade, Barra, Shyam Nagar, Lal Bangla]}
+    - {city: Lucknow, state: Uttar Pradesh, areas: [Hazratganj, Aminabad, Gomti Nagar, Indira Nagar, Aliganj, Alambagh,
+         Chowk, Mahanagar, Rajajipuram, Ashiyana]}

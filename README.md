@@ -38,6 +38,8 @@ python -m bd.main jobs [--countries IN,UK] # full nightly run (optionally some c
 python -m bd.main startups [--dry-run]    # YC + Hacker News
 python -m bd.main maps-queries --out queries.txt
 python -m bd.main maps results.csv [--dry-run]
+python -m bd.main pharmacy-queries --out queries.txt   # medical stores in Kanpur and Lucknow
+python -m bd.main pharmacy results.csv --sender NAME    # sample pages + visit list in out/pharmacy (no Sheet, no sending)
 python -m bd.main check-sheet             # live headers vs schema/headers.json
 ```
 Environment: `GOOGLE_SERVICE_ACCOUNT_JSON` (the key's JSON text, or a path; without it the code uses Application Default Credentials, which is how the workflows sign in), `SHEET_ID` (optional, defaults to `sheet_id` in `config/search.yaml`), `APIFY_TOKEN` (optional). A dry run without Sheet credentials skips dedupe against Leads.

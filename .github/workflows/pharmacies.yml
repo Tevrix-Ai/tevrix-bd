@@ -1,0 +1,86 @@
+# Medical-store search on Google Maps: makes a visit list and a sample page per store.
+# Started by hand only. It contacts nobody and does not write to the Sheet.
+# The results hold real shop names and phone numbers, so it refuses to run while this repository is public.
+name: pharmacies
+
+on:
+  workflow_dispatch:
+    inputs:
+      sender:
+        description: "Name of the person who will visit the shops"
+        required: true
+      city:
+        description: "Which city to search"
+        type: choice
+        options: [Kanpur, Lucknow, all]
+        default: Kanpur
+      limit:
+        description: "Most stores to list"
+        default: "50"
+      base_url:
+        description: "Where the samples are hosted (blank = no links or QR codes)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bd-pharmacies
+  cancel-in-progress: false
+
+jobs:
+  pharmacies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - name: Stop if this repository is public
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ "$PRIVATE" != "true" ]; then
+            echo "::error::This repository is public, so anyone could download the store list. Make it private, then run this again."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Build the Maps queries
+        env:
+          CITY: ${{ inputs.city }}
+        run: |
+          python -m bd.main pharmacy-queries --city "$CITY" --out queries.txt
+          echo "searches: $(wc -l < queries.txt)"
+      - name: Scrape Google Maps
+        run: |
+          touch results.csv
+          docker run --rm -e DISABLE_TELEMETRY=1 -v "$PWD/queries.txt:/queries" -v "$PWD/results.csv:/results.csv" \
+            gosom/google-maps-scraper -input /queries -results /results.csv \
+            -depth 1 -lang en -exit-on-inactivity 3m
+          if [ "$(wc -l < results.csv)" -lt 2 ]; then
+            echo "::error::Google Maps returned no stores. It may be limiting this runner; try again later."
+            exit 1
+          fi
+      - name: Make the visit list and sample pages
+        env:
+          SENDER: ${{ inputs.sender }}
+          LIMIT: ${{ inputs.limit }}
+          BASE_URL: ${{ inputs.base_url }}
+          PHARMACY_SLUG_SECRET: ${{ secrets.PHARMACY_SLUG_SECRET }}
+          BLOCKED: ${{ secrets.PHARMACY_BLOCKED }}   # phones never to contact, one per line
+        run: |
+          printf '%s\n' "$BLOCKED" > "$RUNNER_TEMP/blocked.txt"
+          python -m bd.main pharmacy results.csv --sender "$SENDER" --limit "$LIMIT" --base-url "$BASE_URL" \
+            --blocked "$RUNNER_TEMP/blocked.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pharmacies-${{ github.run_id }}
+          path: |
+            results.csv
+            out/pharmacy/
+          if-no-files-found: ignore
+          retention-days: 14
