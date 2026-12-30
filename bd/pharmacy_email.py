@@ -79,7 +79,8 @@ def find(row: dict, crawler) -> dict:
 def run(path: str, cfg: dict, out: Path, sender: str, title: str, address: str, blocked=frozenset(), crawler=None) -> list[dict]:
     """Read name,city,website rows; write email-drafts.csv and a sample page for each usable one."""
     if crawler is None:
-        crawler = Crawler({"contacts": {**cfg["contacts"], "max_pages": 5, "timeout_seconds": 8,
+        # Its own user agent: the shared one names HireMind AI, which has nothing to do with these hospitals.
+        crawler = Crawler({"contacts": {**cfg["contacts"], "user_agent": "Mozilla/5.0 (compatible; ContactFinder/1.0)", "max_pages": 5, "timeout_seconds": 8,
                                         "page_keywords": ["contact", "pharmac", "about"]}})
     with open(path, newline="", encoding="utf-8-sig") as fh:
         rows = list(csv.DictReader(fh))
