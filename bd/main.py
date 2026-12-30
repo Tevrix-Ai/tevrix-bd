@@ -3,6 +3,8 @@
   python -m bd.main jobs [--dry-run] [--limit N] [--searches N] [--countries IN,UK] [--no-contacts]
   python -m bd.main maps results.csv [--dry-run] [--limit N] [--no-contacts]
   python -m bd.main maps-queries [--out queries.txt]
+  python -m bd.main pharmacy-queries [--out queries.txt]
+  python -m bd.main pharmacy results.csv --sender NAME [--limit N] [--base-url URL] [--blocked FILE]
   python -m bd.main check-sheet
 
 --dry-run never writes to the Sheet. Every run writes its leads to out/<kind>-<date>.csv.
@@ -181,6 +183,27 @@ def cmd_maps_queries(args, cfg):
         sys.stdout.write(text)
 
 
+def cmd_pharmacy(args, cfg):
+    """Local files only: never writes to the Sheet and never contacts anyone."""
+    from .pharmacy import build, parse, read_blocked
+
+    leads, dropped = parse(args.csv, cfg, read_blocked(args.blocked))
+    leads = leads[:args.limit]
+    path = build(leads, Path("out") / "pharmacy", args.sender, args.base_url,
+                 os.environ.get("PHARMACY_SLUG_SECRET", ""))
+    print(f"{len(leads)} stores to visit | dropped {({k: v for k, v in dropped.items() if v})} | {path}")
+
+
+def cmd_pharmacy_queries(args, cfg):
+    from .pharmacy import queries
+
+    text = "\n".join(queries(cfg)) + "\n"
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+
+
 def cmd_startups(args, cfg):
     from .intake_startups import collect
 
@@ -220,10 +243,19 @@ def main(argv=None):
             sp.add_argument("--countries", default="", help="only these country codes, e.g. IN or UK,IE")
     sq = sub.add_parser("maps-queries")
     sq.add_argument("--out")
+    ph = sub.add_parser("pharmacy")
+    ph.add_argument("csv")
+    ph.add_argument("--sender", required=True, help="name of the person who visits")
+    ph.add_argument("--limit", type=int, default=50)
+    ph.add_argument("--base-url", default="", help="where the samples are hosted; without it no links are made")
+    ph.add_argument("--blocked", help="file of phones or lead ids never to contact, one per line")
+    pq = sub.add_parser("pharmacy-queries")
+    pq.add_argument("--out")
     sub.add_parser("check-sheet")
     args = p.parse_args(argv)
     cfg = load_config()
     {"jobs": cmd_jobs, "maps": cmd_maps, "startups": cmd_startups, "maps-queries": cmd_maps_queries,
+     "pharmacy": cmd_pharmacy, "pharmacy-queries": cmd_pharmacy_queries,
      "check-sheet": cmd_check_sheet}[args.cmd](args, cfg)
 
 

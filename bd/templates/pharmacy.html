@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{TITLE}}</title>
+<meta name="claude:search" content="A sample website for a neighbourhood medical store in India. Visitors see the painted shopfront, search medicine availability, read the licence and pharmacist details and find the shop. English and Hindi. Teal wall, blue signboard and yellow awning. Also a pharmacy or chemist landing page demo.">
+<meta name="robots" content="noindex,nofollow,noarchive"><meta property="og:title" content="{{TITLE}}"><meta property="og:description" content="Sample made by Tevrix AI. Not the official website.">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500..800&family=Mukta:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--wall:#0d7f86;--deep:#0a5a63;--sign:#1c2f86;--sun:#ffc928;--ink:#12232b;--paper:#fff;--soft:#e2f3f2}
+*{box-sizing:border-box;min-width:0}html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);color-scheme:light;font:17px/1.6 Mukta,"Noto Sans Devanagari",sans-serif;overflow-x:clip}
+body:not(.h) .hi,body.h .en{display:none}
+h1,h2{font-family:"Baloo 2",Mukta,sans-serif;line-height:1.1;margin:0;text-wrap:balance}h2{font-size:clamp(28px,4vw,40px);margin-bottom:18px}
+p{margin:0;max-width:62ch}a{color:inherit}button,input{font:inherit}:focus-visible{outline:3px solid var(--sun);outline-offset:3px}
+.in{max-width:1160px;margin:auto;padding-inline:20px}
+.note{background:var(--sun);font-size:15px;line-height:1.4}.note .in{display:flex;gap:10px 24px;align-items:center;justify-content:space-between;padding-block:8px}
+.note button{flex:none;min-height:44px;padding:0 16px;border:2px solid var(--ink);background:none;font-weight:700;color:inherit;cursor:pointer}
+.shop{background:var(--wall);padding-top:clamp(18px,3vw,36px)}
+.sign{position:relative;z-index:1;background:var(--sign);color:#fff;border:5px solid #fff;outline:3px solid #0b1747;text-align:center;padding:clamp(18px,3vw,34px) 20px;box-shadow:0 10px 0 #0005}
+h1{font-size:clamp(34px,7.4vw,88px);font-weight:800;overflow-wrap:anywhere}.sign p{margin:8px auto 0;font-size:clamp(16px,2vw,21px)}
+.awn{height:clamp(40px,6vw,66px);margin:10px -10px 0;background:repeating-linear-gradient(90deg,var(--sun) 0 44px,#fff 44px 88px);clip-path:polygon(2% 0,98% 0,100% 100%,0 100%)}
+.scene{display:block;width:100%;height:auto;background:#123840}
+.acts{background:var(--deep);color:#fff}.acts .in{display:flex;flex-wrap:wrap;gap:12px;padding-block:20px;align-items:center}
+.acts a{min-height:50px;display:flex;align-items:center;padding:4px 22px;font-weight:700;text-decoration:none;border:2px solid #fff}.acts a:first-child{background:var(--sun);border-color:var(--sun);color:var(--ink)}
+.two{align-items:start;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(32px,6vw,80px);padding-block:clamp(40px,6vw,76px)}
+label{font-weight:700;display:block;margin-bottom:6px}#q{width:100%;min-height:56px;font-size:20px;padding:0 16px;border:3px solid var(--wall);background:#fff;color:var(--ink)}
+ul{list-style:none;margin:12px 0 0;padding:0}#rows li{display:flex;justify-content:space-between;gap:16px;align-items:center;padding:11px 0;border-bottom:1px solid #b9d6d6}#rows b{display:block;line-height:1.3}#rows small{font-size:15px;color:#46616a}
+.st{font-weight:700;flex:none;color:#096b52}.st.n{color:#a32018}.tip{font-size:15px;color:#46616a;margin-top:12px}
+.lic{border:10px solid var(--soft);outline:2px solid var(--wall);outline-offset:-6px;padding:24px;background:#fff}
+dl{margin:0;display:grid;gap:14px}dt{font-size:15px;color:#46616a}dd{margin:0;font-weight:700;font-size:19px;line-height:1.3;overflow-wrap:anywhere}.blank{border-bottom:2px dashed #a32018;font-weight:600}
+.cnt{background:var(--soft)}.cnt .two{align-items:center}.poster{width:min(290px,100%);margin:auto;background:#fff;border-top:16px solid var(--sign);padding:20px;text-align:center;box-shadow:8px 10px 0 #0a5a6340;font-weight:700}.poster svg{width:100%;height:auto;display:block;margin:10px 0}
+.steps li{display:flex;gap:14px;padding:9px 0;border-bottom:1px solid #a9cfce}.steps b{flex:0 0 7.5em}
+footer{background:var(--sign);color:#fff;padding-block:36px;font-size:16px}footer p+p{margin-top:8px}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}.scene{height:230px}.steps b{flex-basis:6em}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style></head><body>
+<div class="note"><div class="in"><p><span class="en">Sample made by Tevrix AI. This is not the store's official website. Stock and dashed items are examples.</span><span class="hi" lang="hi">यह Tevrix AI का बनाया नमूना है, स्टोर की आधिकारिक वेबसाइट नहीं। स्टॉक और डैश वाली जानकारी उदाहरण हैं।</span></p><button id="lang">हिंदी</button></div></div>
+<header class="shop"><div class="in"><div class="sign"><h1 data-f="name"></h1><p data-f="address"></p></div><div class="awn"></div>
+<svg class="scene" id="scene" viewBox="0 0 1160 330" preserveAspectRatio="xMidYMax slice" role="img" aria-label="Medicine shelves behind a shop counter"></svg></div></header>
+<div class="acts"><div class="in"><a id="call"><span class="en">Call the store</span><span class="hi" lang="hi">स्टोर पर कॉल करें</span></a><a href="#stock"><span class="en">Check a medicine</span><span class="hi" lang="hi">दवा देखें</span></a><a id="map" target="_blank" rel="noopener"><span class="en">Get directions</span><span class="hi" lang="hi">रास्ता देखें</span></a><span data-f="phone"></span></div></div>
+<main class="in two"><section id="stock"><h2><span class="en">Is your medicine in stock?</span><span class="hi" lang="hi">क्या आपकी दवा उपलब्ध है?</span></h2>
+<label for="q"><span class="en">Type a medicine name</span><span class="hi" lang="hi">दवा का नाम लिखें</span></label><input id="q" type="search" autocomplete="off" placeholder="Paracetamol, ORS">
+<ul id="rows"></ul><p id="none" role="status" hidden><span class="en">Not on this list. Please call the store to ask.</span><span class="hi" lang="hi">इस सूची में नहीं है। कृपया स्टोर पर कॉल करें।</span></p>
+<p class="tip"><span class="en">Example list. Your own stock goes here, with the date it was last updated. Prescription medicines are sold only at the counter against a valid prescription.</span><span class="hi" lang="hi">उदाहरण सूची। यहाँ आपका स्टॉक और अपडेट की तारीख दिखेगी। पर्चे वाली दवाएँ केवल काउंटर पर, मान्य पर्चे के साथ मिलती हैं।</span></p></section>
+<section><h2><span class="en">Licence and pharmacist</span><span class="hi" lang="hi">लाइसेंस और फार्मासिस्ट</span></h2><div class="lic"><dl id="lic"></dl></div></section></main>
+<section class="cnt"><div class="in two"><div><h2><span class="en">One QR code at the counter</span><span class="hi" lang="hi">काउंटर पर एक QR कोड</span></h2><p><span class="en">Customers scan it to see this page on their phone.</span><span class="hi" lang="hi">ग्राहक इसे स्कैन करके यह पेज अपने फोन पर देखेंगे।</span></p>
+<ul class="steps"><li><b class="en">You send</b><b class="hi" lang="hi">आप भेजें</b><span><span class="en">Photos of your licence and pharmacist registration, and your stock list</span><span class="hi" lang="hi">लाइसेंस और फार्मासिस्ट पंजीकरण की फोटो, और स्टॉक सूची</span></span></li><li><b class="en">We fill in</b><b class="hi" lang="hi">हम भरें</b><span><span class="en">Your real details on your own web address</span><span class="hi" lang="hi">आपके अपने वेब पते पर असली जानकारी</span></span></li><li><b class="en">You check</b><b class="hi" lang="hi">आप जाँचें</b><span><span class="en">Nothing goes public until you approve it</span><span class="hi" lang="hi">आपकी मंज़ूरी के बिना कुछ सार्वजनिक नहीं होगा</span></span></li></ul></div>
+<div class="poster"><span data-f="name"></span>{{QR}}<span class="en">Scan for licence and stock</span><span class="hi" lang="hi">लाइसेंस और स्टॉक देखने के लिए स्कैन करें</span></div></div></section>
+<footer><div class="in"><p><span class="en">Want this with your real details, or want this sample removed? Write to</span><span class="hi" lang="hi">इसे अपनी असली जानकारी के साथ चाहते हैं, या नमूना हटवाना है? लिखें:</span> <a href="mailto:support@tevrixai.com">support@tevrixai.com</a></p><p><span class="en">Tevrix AI is a private company, not a government body.</span><span class="hi" lang="hi">Tevrix AI एक निजी कंपनी है, सरकारी संस्था नहीं।</span></p></div></footer>
+<script type="application/json" id="data">{{DATA}}</script>
+<script>{
+const $=i=>document.getElementById(i),D=JSON.parse($('data').textContent);
+document.querySelectorAll('[data-f]').forEach(e=>e.textContent=D[e.dataset.f]||'');
+if(D.phone)$('call').href='tel:'+D.phone.replace(/[^+\d]/g,'');else $('call').remove();
+$('map').href='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(D.name+', '+D.address);
+const two=(e,h)=>`<span class="en">${e}</span><span class="hi" lang="hi">${h}</span>`;
+const M=[['Paracetamol 500 mg','पैरासिटामोल','Tablet','टैबलेट',1],['ORS','ओआरएस','Sachet','पाउच',1],['Metformin 500 mg','मेटफॉर्मिन','Tablet','टैबलेट',1],['Amlodipine 5 mg','एम्लोडिपिन','Tablet','टैबलेट',0],['Insulin glargine','इंसुलिन ग्लार्जिन','Injection','इंजेक्शन',0]];
+$('rows').innerHTML=M.map(m=>`<li><span><b>${two(m[0],m[1])}</b><small>${two(m[2],m[3]+' · '+m[0])}</small></span><span class="st ${m[4]?'':'n'}">${m[4]?two('In stock','उपलब्ध'):two('Not in stock','उपलब्ध नहीं')}</span></li>`).join('');
+$('q').oninput=e=>{const v=e.target.value.trim().toLowerCase();let n=0;[...$('rows').children].forEach((r,i)=>{const s=(M[i][0]+M[i][1]).toLowerCase().includes(v);r.style.display=s?'':'none';n+=s});$('none').hidden=n>0};
+const bl=(e,h)=>`<dd><span class="blank">${two(e,h)}</span></dd>`;
+$('lic').innerHTML=[['Drug licence number','ड्रग लाइसेंस नंबर',bl('Your licence number','आपका लाइसेंस नंबर')],['Licence holder','लाइसेंस धारक',bl('Name on the licence','लाइसेंस पर दर्ज नाम')],['Pharmacist','फार्मासिस्ट',bl('Name, photo and registration number','नाम, फोटो और पंजीकरण संख्या')],['Licensed premises','लाइसेंस प्राप्त परिसर','<dd id="prem"></dd>']].map(r=>`<div><dt>${two(r[0],r[1])}</dt>${r[2]}</div>`).join('');$('prem').textContent=D.address;
+const C=['#ffc928','#fff','#ef6a4c','#7fd0c8','#9db4ff','#f7b7a3'];let s='',k=7;const rnd=()=>(k=k*16807%2147483647)/2147483647;
+for(let y=0;y<3;y++){const base=76+y*76;for(let x=26;x<1130;){const w=16+rnd()*30,h=26+rnd()*30,c=C[rnd()*6|0];if(rnd()<.22){s+=`<rect x="${x+3}" y="${base-h-7}" width="14" height="8" fill="#fff"/><rect x="${x}" y="${base-h}" width="20" height="${h}" rx="4" fill="#b5642b"/><rect x="${x}" y="${base-h*.65}" width="20" height="${h*.4}" fill="#fff"/>`;x+=25}else{s+=`<rect x="${x}" y="${base-h}" width="${w}" height="${h}" fill="${c}"/><rect x="${x+w-5}" y="${base-h}" width="5" height="${h}" fill="#0003"/><rect x="${x+4}" y="${base-h*.6}" width="${w*.5}" height="4" fill="#1c2f86"/>`;x+=w+3}}s+=`<rect y="${base}" width="1160" height="9" fill="#d9ecea"/><rect y="${base+9}" width="1160" height="7" fill="#0004"/>`}
+s+=`<rect y="252" width="1160" height="78" fill="#fff"/><rect y="252" width="1160" height="12" fill="#c98b4e"/><rect y="264" width="1160" height="8" fill="#0002"/><g transform="translate(580 300) rotate(-18)"><rect x="-44" y="-15" width="88" height="30" rx="15" fill="#ef6a4c"/><path d="M0-15h29a15 15 0 0 1 0 30H0z" fill="#1c2f86"/></g><g fill="#d5e9e7"><rect x="60" y="284" width="380" height="32"/><rect x="720" y="284" width="380" height="32"/></g>`;
+$('scene').innerHTML=s;
+const set=h=>{document.body.classList.toggle('h',h);document.documentElement.lang=h?'hi':'en';$('lang').textContent=h?'English':'हिंदी'};$('lang').onclick=()=>set(!document.body.classList.contains('h'));set(D.lang==='hi');
+}</script></body></html>
