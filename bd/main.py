@@ -5,6 +5,7 @@
   python -m bd.main maps-queries [--out queries.txt]
   python -m bd.main pharmacy-queries [--out queries.txt]
   python -m bd.main pharmacy results.csv --sender NAME [--limit N] [--base-url URL] [--blocked FILE]
+  python -m bd.main pharmacy-emails hospitals.csv --sender NAME --title TITLE --address ADDRESS [--blocked FILE]
   python -m bd.main check-sheet
 
 --dry-run never writes to the Sheet. Every run writes its leads to out/<kind>-<date>.csv.
@@ -194,6 +195,19 @@ def cmd_pharmacy(args, cfg):
     print(f"{len(leads)} stores to visit | dropped {({k: v for k, v in dropped.items() if v})} | {path}")
 
 
+def cmd_pharmacy_emails(args, cfg):
+    """Finds published addresses and writes drafts to a file. Sends nothing."""
+    from collections import Counter
+
+    from .pharmacy_email import run
+
+    blocked = set()
+    if args.blocked:
+        blocked = {x.strip().lower() for x in Path(args.blocked).read_text(encoding="utf-8").splitlines() if x.strip()}
+    res = run(args.csv, cfg, Path("out") / "pharmacy", args.sender, args.title, args.address, blocked)
+    print(dict(Counter(r["skip_reason"] or "drafted" for r in res)), "| out/pharmacy/email-drafts.csv")
+
+
 def cmd_pharmacy_queries(args, cfg):
     from .pharmacy import queries
 
@@ -249,6 +263,12 @@ def main(argv=None):
     ph.add_argument("--limit", type=int, default=50)
     ph.add_argument("--base-url", default="", help="where the samples are hosted; without it no links are made")
     ph.add_argument("--blocked", help="file of phones or lead ids never to contact, one per line")
+    pe = sub.add_parser("pharmacy-emails")
+    pe.add_argument("csv", help="columns: name, city, website")
+    pe.add_argument("--sender", required=True)
+    pe.add_argument("--title", required=True, help="the sender's job title and company")
+    pe.add_argument("--address", required=True, help="postal address for the last line")
+    pe.add_argument("--blocked", help="file of emails or @domains never to contact, one per line")
     pq = sub.add_parser("pharmacy-queries")
     pq.add_argument("--out")
     pq.add_argument("--city", default="all")
@@ -257,6 +277,7 @@ def main(argv=None):
     cfg = load_config()
     {"jobs": cmd_jobs, "maps": cmd_maps, "startups": cmd_startups, "maps-queries": cmd_maps_queries,
      "pharmacy": cmd_pharmacy, "pharmacy-queries": cmd_pharmacy_queries,
+     "pharmacy-emails": cmd_pharmacy_emails,
      "check-sheet": cmd_check_sheet}[args.cmd](args, cfg)
 
 

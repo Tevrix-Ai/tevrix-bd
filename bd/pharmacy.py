@@ -119,7 +119,8 @@ def slug(lead: dict, secret: str) -> str:
 
 def render(lead: dict, link: str = "", lang: str = "hi") -> str:
     """One sample page. Store details come from Maps, so they are escaped and only ever shown as text."""
-    data = {"name": lead["store"], "address": lead["address"], "phone": lead["phone"], "lang": lang}
+    data = {"name": lead["store"], "address": lead["address"], "phone": lead["phone"], "lang": lang,
+            "kind": lead.get("kind", "store")}
     qr = QR_BLANK
     if link:
         import segno
